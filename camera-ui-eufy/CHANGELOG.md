@@ -1,3 +1,9 @@
+## [2.1.8]
+
+- **Every eufyCam S3 Pro behind a HomeBase can be turned on and off.** Some of them showed no switch in camera.ui.
+- **The Floodlight Cam T8420 behind a HomeBase can be turned on and off.** camera.ui showed no switch for it before.
+- **The live view starts without a picture less often.** On some cameras it now and then stayed without a picture until the plugin connected again.
+
 ## [2.1.7]
 
 - **The Smart Lock C30 locks and unlocks.** It did not react to any command from camera.ui before.
