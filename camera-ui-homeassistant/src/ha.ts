@@ -114,6 +114,11 @@ export class HaClient {
     return this.command<Record<string, HaPanel>>('get_panels');
   }
 
+  public async fetchTemperatureUnit(): Promise<string | undefined> {
+    const config = await this.command<{ unit_system?: { temperature?: string } }>('get_config');
+    return config.unit_system?.temperature;
+  }
+
   public async callService(domain: string, service: string, data: Record<string, unknown>): Promise<void> {
     await this.request(`/services/${domain}/${service}`, data);
   }

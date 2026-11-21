@@ -1,4 +1,4 @@
-import { SENSOR_META, SensorDomain, SensorType } from '@camera.ui/sdk';
+import { fromUnitSystem, SENSOR_META, SensorDomain, SensorType, toUnitSystem, UnitSystem } from '@camera.ui/sdk';
 
 import type { SensorMeta } from '@camera.ui/sdk';
 import type { HaState } from './types.js';
@@ -83,4 +83,15 @@ export function entityDisplayName(state: HaState): string {
   const raw = state.attributes.friendly_name;
   const name = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
   return name.length ? name : state.entity_id;
+}
+
+export function inStoredUnit(value: number, unit: string | undefined, stored: string | undefined): number {
+  // Home Assistant reports in its own unit system, a temperature can arrive in °F
+  if (!unit || !stored || unit === stored) return value;
+  return toUnitSystem(value, stored, UnitSystem.Imperial).unit === unit ? fromUnitSystem(value, stored, UnitSystem.Imperial) : value;
+}
+
+export function fromStoredUnit(value: number, stored: string, unit: string): number {
+  const imperial = toUnitSystem(value, stored, UnitSystem.Imperial);
+  return imperial.unit === unit ? imperial.value : value;
 }

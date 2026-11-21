@@ -32,6 +32,8 @@ export const contract: PluginContract = {
     SensorType.Presence,
     SensorType.Lock,
     SensorType.Garage,
+    SensorType.Cover,
+    SensorType.Thermostat,
     SensorType.SecuritySystem,
     SensorType.Switch,
     SensorType.Outlet,

@@ -1,4 +1,9 @@
 import {
+  CoverCapability,
+  CoverControl,
+  CoverKind,
+  CoverProperty,
+  CoverState,
   GarageControl,
   GarageProperty,
   GarageState,
@@ -20,14 +25,20 @@ import {
   sensorMeta,
   SwitchControl,
   SwitchProperty,
+  ThermostatAction,
+  ThermostatCapability,
+  ThermostatControl,
+  ThermostatMode,
+  ThermostatProperty,
 } from '@camera.ui/sdk';
 
+import { fromStoredUnit, inStoredUnit } from './mapping.js';
 import { importOptions } from './types.js';
 
 import type { LightColor } from '@camera.ui/sdk';
 import type { HaState, HaStateAttributes } from './types.js';
 
-export type ControlKind = 'lock' | 'garage' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
+export type ControlKind = 'lock' | 'garage' | 'cover' | 'thermostat' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
 
 export type CommandFn = (property: string, value: unknown) => Promise<void>;
 
@@ -38,6 +49,37 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 ];
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
+
+// CoverEntityFeature and ClimateEntityFeature bits of Home Assistant
+const COVER_FEATURES: [number, CoverCapability][] = [
+  [4, CoverCapability.Position],
+  [8, CoverCapability.Stop],
+  [128, CoverCapability.Tilt],
+];
+
+const CLIMATE_FEATURES: [number, ThermostatCapability][] = [
+  [2, ThermostatCapability.Range],
+  [8, ThermostatCapability.FanMode],
+  [16, ThermostatCapability.Preset],
+];
+
+const HA_COVER_STATES: Record<string, CoverState> = {
+  open: CoverState.Open,
+  opening: CoverState.Opening,
+  closing: CoverState.Closing,
+  closed: CoverState.Closed,
+};
+
+const CLIMATE_TEMPERATURES: [attribute: string, property: ThermostatProperty][] = [
+  ['current_temperature', ThermostatProperty.CurrentTemperature],
+  ['temperature', ThermostatProperty.TargetTemperature],
+  ['target_temp_low', ThermostatProperty.TargetTemperatureLow],
+  ['target_temp_high', ThermostatProperty.TargetTemperatureHigh],
+];
+
+const CELSIUS = '°C';
+
+const FAHRENHEIT = '°F';
 
 const KELVIN = sensorMeta(SensorType.Light)?.properties[LightProperty.ColorTemperature];
 
@@ -82,6 +124,116 @@ export class HaGarageControl extends GarageControl {
   override async updateValue(property: string, value: unknown): Promise<void> {
     this._writeState({ [property]: value });
     await this.command(property, value);
+  }
+}
+
+export class HaCoverControl extends CoverControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  offerFeatures({ supported_features: features = 0, device_class: deviceClass }: HaStateAttributes): void {
+    const capabilities = COVER_FEATURES.filter(([bit]) => features & bit).map(([, capability]) => capability);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    const kind = Object.values(CoverKind).find((value) => value === deviceClass);
+    if (kind && kind !== this.getValue(CoverProperty.Kind)) this.setKind(kind);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    // stop is a command, the cover reports where it halted
+    if (property !== COVER_STOP) this._writeState({ [property]: value });
+    await this.command(property, value);
+  }
+}
+
+export class HaThermostatControl extends ThermostatControl {
+  public haTemperatureUnit = CELSIUS;
+
+  private haStep = 0.5;
+
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state, attributes }: HaState): void {
+    this.offerFeatures(attributes);
+    const partial: Record<string, unknown> = {};
+    if (isThermostatMode(state)) partial[ThermostatProperty.Mode] = state;
+    if (Object.values(ThermostatAction).some((action) => action === attributes.hvac_action)) partial[ThermostatProperty.Action] = attributes.hvac_action;
+    for (const [attribute, property] of CLIMATE_TEMPERATURES) {
+      const value = attributes[attribute];
+      if (typeof value === 'number') partial[property] = this.inCelsius(value);
+    }
+    if (typeof attributes.current_humidity === 'number') partial[ThermostatProperty.CurrentHumidity] = attributes.current_humidity;
+    if (typeof attributes.preset_mode === 'string') partial[ThermostatProperty.Preset] = attributes.preset_mode;
+    if (typeof attributes.fan_mode === 'string') partial[ThermostatProperty.FanMode] = attributes.fan_mode;
+    this.writeStates(partial);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
+    await this.command(property, this.commandValue(property, value));
+  }
+
+  private offerFeatures(attributes: HaStateAttributes): void {
+    const { supported_features: features = 0, hvac_modes: modes, min_temp: min, max_temp: max, target_temp_step: step } = attributes;
+    const capabilities = [
+      ...CLIMATE_FEATURES.filter(([bit]) => features & bit).map(([, capability]) => capability),
+      ...(attributes.hvac_action != null ? [ThermostatCapability.Action] : []),
+      ...(attributes.current_humidity != null ? [ThermostatCapability.Humidity] : []),
+    ];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+
+    if (Array.isArray(modes)) this.setPropertySpec(ThermostatProperty.Mode, { values: modes.filter(isThermostatMode) });
+    // without a step Home Assistant moves 1 °F or 0.5 °C
+    this.haStep = typeof step === 'number' ? step : this.haTemperatureUnit === FAHRENHEIT ? 1 : 0.5;
+    if (typeof min === 'number' && typeof max === 'number') {
+      const range = {
+        min: this.inCelsius(min),
+        max: this.inCelsius(max),
+        step: this.haTemperatureUnit === FAHRENHEIT ? Math.round((this.haStep / 1.8) * 1000) / 1000 : this.haStep,
+      };
+      this.setPropertySpec(ThermostatProperty.TargetTemperature, range);
+      this.setPropertySpec(ThermostatProperty.TargetTemperatureLow, range);
+      this.setPropertySpec(ThermostatProperty.TargetTemperatureHigh, range);
+    }
+    this.setPropertySpec(ThermostatProperty.Preset, choices(attributes.preset_modes));
+    this.setPropertySpec(ThermostatProperty.FanMode, choices(attributes.fan_modes));
+  }
+
+  private commandValue(property: string, value: unknown): unknown {
+    // Home Assistant sets a range only with both ends
+    if (property === THERMOSTAT_LOW || property === THERMOSTAT_HIGH) {
+      return [this.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureLow)), this.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureHigh))];
+    }
+    return property === THERMOSTAT_TARGET ? this.inHaUnit(Number(value)) : value;
+  }
+
+  private inCelsius(value: number): number {
+    return inStoredUnit(value, this.haTemperatureUnit, CELSIUS);
+  }
+
+  private inHaUnit(value: number | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    // the device takes its own steps only, a °C value would land between two °F steps
+    const steps = Math.round(fromStoredUnit(value, CELSIUS, this.haTemperatureUnit) / this.haStep);
+    return Math.round(steps * this.haStep * 100) / 100;
   }
 }
 
@@ -202,7 +354,8 @@ export class HaSirenControl extends SirenControl {
   }
 }
 
-export type HaControl = HaLockControl | HaGarageControl | HaSecuritySystem | HaSwitchControl | HaOutletControl | HaLightControl | HaSirenControl;
+export type HaControl =
+  HaLockControl | HaGarageControl | HaCoverControl | HaThermostatControl | HaSecuritySystem | HaSwitchControl | HaOutletControl | HaLightControl | HaSirenControl;
 
 export function controlKindForEntity(state: HaState): ControlKind | undefined {
   const domain = state.entity_id.split('.')[0];
@@ -210,6 +363,8 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
 
   if (domain === 'lock') return 'lock';
   if (domain === 'cover' && ['garage', 'garage_door', 'gate'].includes(deviceClass)) return 'garage';
+  if (domain === 'cover') return 'cover';
+  if (domain === 'climate') return 'thermostat';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -237,6 +392,15 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
               : GarageState.Closed;
       const target = current === GarageState.Open || current === GarageState.Opening ? GarageState.Open : GarageState.Closed;
       control.writeStates({ [GarageProperty.CurrentState]: current, [GarageProperty.TargetState]: target });
+      break;
+    }
+    case 'cover': {
+      if (control instanceof HaCoverControl) control.offerFeatures(state.attributes);
+      control.writeStates(coverState(state));
+      break;
+    }
+    case 'thermostat': {
+      if (control instanceof HaThermostatControl) control.apply(state);
       break;
     }
     case 'securitySystem': {
@@ -277,6 +441,16 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
 
 const LOCK_TARGET: string = LockProperty.TargetState;
 const GARAGE_TARGET: string = GarageProperty.TargetState;
+const COVER_TARGET: string = CoverProperty.TargetState;
+const COVER_POSITION: string = CoverProperty.TargetPosition;
+const COVER_TILT: string = CoverProperty.TargetTilt;
+const COVER_STOP: string = CoverProperty.Stop;
+const THERMOSTAT_MODE: string = ThermostatProperty.Mode;
+const THERMOSTAT_TARGET: string = ThermostatProperty.TargetTemperature;
+const THERMOSTAT_LOW: string = ThermostatProperty.TargetTemperatureLow;
+const THERMOSTAT_HIGH: string = ThermostatProperty.TargetTemperatureHigh;
+const THERMOSTAT_PRESET: string = ThermostatProperty.Preset;
+const THERMOSTAT_FAN_MODE: string = ThermostatProperty.FanMode;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -296,6 +470,23 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
     case 'garage':
       if (property !== GARAGE_TARGET) return undefined;
       return { domain: 'cover', service: value === GarageState.Open ? 'open_cover' : 'close_cover', data };
+    case 'cover':
+      if (property === COVER_TARGET) return { domain: 'cover', service: value === CoverState.Open ? 'open_cover' : 'close_cover', data };
+      if (property === COVER_POSITION) return { domain: 'cover', service: 'set_cover_position', data: { ...data, position: value } };
+      if (property === COVER_TILT) return { domain: 'cover', service: 'set_cover_tilt_position', data: { ...data, tilt_position: value } };
+      if (property === COVER_STOP && value) return { domain: 'cover', service: 'stop_cover', data };
+      return undefined;
+    case 'thermostat': {
+      if (property === THERMOSTAT_MODE) return { domain: 'climate', service: 'set_hvac_mode', data: { ...data, hvac_mode: value } };
+      if (property === THERMOSTAT_TARGET) return { domain: 'climate', service: 'set_temperature', data: { ...data, temperature: value } };
+      if (property === THERMOSTAT_LOW || property === THERMOSTAT_HIGH) {
+        const [low, high] = value as [number, number];
+        return { domain: 'climate', service: 'set_temperature', data: { ...data, target_temp_low: low, target_temp_high: high } };
+      }
+      if (property === THERMOSTAT_PRESET) return { domain: 'climate', service: 'set_preset_mode', data: { ...data, preset_mode: value } };
+      if (property === THERMOSTAT_FAN_MODE) return { domain: 'climate', service: 'set_fan_mode', data: { ...data, fan_mode: value } };
+      return undefined;
+    }
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
       const services: Record<number, string> = {
@@ -341,6 +532,10 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaLockControl(name, nativeId, command);
     case 'garage':
       return new HaGarageControl(name, nativeId, command);
+    case 'cover':
+      return new HaCoverControl(name, nativeId, command);
+    case 'thermostat':
+      return new HaThermostatControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -363,4 +558,32 @@ function lightState({ state, attributes }: HaState): Record<string, unknown> {
   if (mode === 'color_temp') partial[LightProperty.ColorMode] = LightColorMode.Temperature;
   else if (HA_COLOR_MODES.has(mode as string)) partial[LightProperty.ColorMode] = LightColorMode.Color;
   return partial;
+}
+
+function coverState({ state, attributes }: HaState): Record<string, unknown> {
+  const current = HA_COVER_STATES[state] ?? CoverState.Closed;
+  const moving = current === CoverState.Opening || current === CoverState.Closing;
+  const partial: Record<string, unknown> = {
+    [CoverProperty.CurrentState]: current,
+    [CoverProperty.TargetState]: current === CoverState.Open || current === CoverState.Opening ? CoverState.Open : CoverState.Closed,
+  };
+  const { current_position: position, current_tilt_position: tilt } = attributes;
+  if (typeof position === 'number') {
+    partial[CoverProperty.CurrentPosition] = position;
+    // a moving cover keeps the position it was sent to
+    if (!moving) partial[CoverProperty.TargetPosition] = position;
+  }
+  if (typeof tilt === 'number') {
+    partial[CoverProperty.CurrentTilt] = tilt;
+    partial[CoverProperty.TargetTilt] = tilt;
+  }
+  return partial;
+}
+
+function isThermostatMode(value: unknown): value is ThermostatMode {
+  return Object.values(ThermostatMode).some((mode) => mode === value);
+}
+
+function choices(values: unknown): { choices: { label: string; value: string }[] } | undefined {
+  return Array.isArray(values) ? { choices: values.map((value) => ({ label: String(value), value: String(value) })) } : undefined;
 }

@@ -1,21 +1,8 @@
-import {
-  ButtonPress,
-  ButtonProperty,
-  ButtonTrigger,
-  DoorbellTrigger,
-  MotionSensor,
-  PresenceSensor,
-  Sensor,
-  SensorType,
-  UnitSystem,
-  fromUnitSystem,
-  sensorMeta,
-  toUnitSystem,
-} from '@camera.ui/sdk';
+import { ButtonPress, ButtonProperty, ButtonTrigger, DoorbellTrigger, MotionSensor, PresenceSensor, Sensor, SensorType, sensorMeta } from '@camera.ui/sdk';
 
 import { HaAudioSensor, HaObjectSensor } from './cameraSensors.js';
 import { applyControlState, controlKindForEntity, createControl } from './controls.js';
-import { entityUnit, mapEntity } from './mapping.js';
+import { entityUnit, inStoredUnit, mapEntity } from './mapping.js';
 import { importOptions } from './types.js';
 
 import type { SensorCategory, SensorMeta } from '@camera.ui/sdk';
@@ -68,6 +55,8 @@ export interface ImportSpec {
 const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   lock: SensorType.Lock,
   garage: SensorType.Garage,
+  cover: SensorType.Cover,
+  thermostat: SensorType.Thermostat,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
   outlet: SensorType.Outlet,
@@ -221,12 +210,6 @@ export function applyEntityState(imported: ImportedSensor, state: HaState, live:
   const value = Number(state.state);
   if (Number.isNaN(value)) return;
   imported.sensor.writeStateValue(inStoredUnit(value, entityUnit(state), imported.sensor.unit));
-}
-
-function inStoredUnit(value: number, unit: string | undefined, stored: string | undefined): number {
-  // Home Assistant reports in its own unit system, a temperature can arrive in °F
-  if (!unit || !stored || unit === stored) return value;
-  return toUnitSystem(value, stored, UnitSystem.Imperial).unit === unit ? fromUnitSystem(value, stored, UnitSystem.Imperial) : value;
 }
 
 function eventFired(imported: { lastEventState?: string }, state: HaState, live: boolean): boolean {

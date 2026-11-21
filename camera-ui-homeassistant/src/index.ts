@@ -1,7 +1,7 @@
 import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 
 import { cameraConfig, cameraGroups, discoveredCamera, groupNativeId, HaCamera } from './cameras.js';
-import { commandToService } from './controls.js';
+import { commandToService, HaThermostatControl } from './controls.js';
 import {
   anchorEntity,
   DEVICE_SENSOR_KINDS,
@@ -77,6 +77,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private deviceSensorByEntity = new Map<string, DeviceSensor>();
   private registry?: Registry;
   private lastStates = new Map<string, HaState>();
+  private temperatureUnit?: string;
   private legacyLogged = false;
   private lastSummary?: string;
   private resyncInterval?: NodeJS.Timeout;
@@ -388,7 +389,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
 
     let states: HaState[];
     try {
-      states = await client.fetchStates();
+      [states, this.temperatureUnit] = await Promise.all([client.fetchStates(), client.fetchTemperatureUnit()]);
     } catch (error) {
       this.markAllUnavailable();
       this.logger.error('Home Assistant sync failed:', error);
@@ -567,6 +568,8 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       bound.imported.sensor.setSourceState('unavailable');
       return 'unavailable';
     }
+    // climate entities report in the unit system of Home Assistant
+    if (bound.imported.sensor instanceof HaThermostatControl && this.temperatureUnit) bound.imported.sensor.haTemperatureUnit = this.temperatureUnit;
     applyEntityState(bound.imported, state, live, this.cameraDetection(state, this.doorbellIds()));
     bound.imported.sensor.setSourceState('connected');
     return 'connected';

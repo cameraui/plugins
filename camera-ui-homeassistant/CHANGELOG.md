@@ -7,6 +7,7 @@
 - **Alarm panels keep their modes.** An alarm panel offers in camera.ui, HomeKit and automations only the arm modes it has in Home Assistant.
 - **People come in as presence.** A person from Home Assistant shows whether they are home, and the zone while they are away.
 - **Lights bring their brightness and colors, outlets come in as outlets.** A light can be dimmed and set to the white tones and colors it has in Home Assistant. A switch with the device class Outlet comes in as an outlet when you adopt it, switches adopted before stay switches.
+- **Covers and thermostats come in.** Blinds, shutters, awnings, curtains, doors and windows open, close and stop from camera.ui, and move to a position or tilt when Home Assistant offers it. Climate entities come in as thermostats with their modes, target temperature or range, presets and fan modes.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
 ## [1.1.1]
