@@ -1,8 +1,18 @@
-import { API_EVENT, BasePlugin, SensorType } from '@camera.ui/sdk';
+import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 
-import { batteryDevice, batteryDeviceId, batteryEntities, DeviceBattery, deviceBatteryId, isBatteryState, levelEntity } from './batteries.js';
 import { cameraConfig, cameraGroups, discoveredCamera, groupNativeId, HaCamera } from './cameras.js';
 import { commandToService } from './controls.js';
+import {
+  anchorEntity,
+  DEVICE_SENSOR_KINDS,
+  DeviceSensor,
+  deviceSensorDevice,
+  deviceSensorEntities,
+  deviceSensorId,
+  isDeviceSensorState,
+  parseDeviceSensorId,
+  partDevices,
+} from './deviceSensors.js';
 import { entityDevice } from './devices.js';
 import { HaClient, resolveTarget } from './ha.js';
 import { busEventTypes, entityDetection } from './integrations/index.js';
@@ -27,10 +37,11 @@ import type {
   PluginAPI,
   Sensor,
   SensorDiscoveryProvider,
+  SensorType,
 } from '@camera.ui/sdk';
 import type { CameraGroup, CameraHost } from './cameras.js';
-import type { BatteryPart } from './cameraSensors.js';
 import type { CommandFn, ControlKind } from './controls.js';
+import type { DeviceSensorKind } from './deviceSensors.js';
 import type { HaConnectionTarget } from './ha.js';
 import type { Detection } from './integrations/types.js';
 import type { ImportedSensor } from './sensors.js';
@@ -62,8 +73,8 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private lastDiscovered?: string;
   private bound = new Map<string, BoundSensor>();
   private byEntityId = new Map<string, BoundSensor>();
-  private batteries = new Map<string, DeviceBattery>();
-  private batteryByEntity = new Map<string, DeviceBattery>();
+  private deviceSensors = new Map<string, DeviceSensor>();
+  private deviceSensorByEntity = new Map<string, DeviceSensor>();
   private registry?: Registry;
   private lastStates = new Map<string, HaState>();
   private legacyLogged = false;
@@ -229,13 +240,13 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
         primary: grouped?.primary,
       });
     }
-    return [...result, ...this.discoverBatteries(registry, states, result)];
+    return [...result, ...this.discoverDeviceSensors(registry, states, result)];
   }
 
   async configureAdoptedSensors(records: AdoptedSensor[]): Promise<RuntimeSensor[]> {
     const sensors: RuntimeSensor[] = [];
     for (const record of records) {
-      const sensor = this.bindBattery(record)?.sensor ?? this.bind(record)?.imported.sensor;
+      const sensor = this.bindDeviceSensor(record)?.sensor ?? this.bind(record)?.imported.sensor;
       if (sensor) sensors.push(sensor);
     }
     if (this.registry && this.client?.connected) this.resolveAll(this.registry);
@@ -243,10 +254,10 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   }
 
   async onSensorAdopted(record: AdoptedSensor): Promise<RuntimeSensor> {
-    const battery = this.bindBattery(record);
-    if (battery) {
-      if (this.registry && this.client?.connected) this.resolveBattery(battery, this.registry);
-      return battery.sensor;
+    const deviceSensor = this.bindDeviceSensor(record);
+    if (deviceSensor) {
+      if (this.registry && this.client?.connected) this.resolveDeviceSensor(deviceSensor, this.registry);
+      return deviceSensor.sensor;
     }
     const bound = this.bind(record);
     if (!bound) throw new Error(`No sensor type for "${record.name}" (${record.type})`);
@@ -255,10 +266,10 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   }
 
   async onSensorUnadopted(nativeId: string): Promise<void> {
-    const battery = this.batteries.get(nativeId);
-    if (battery) {
-      this.followBattery(battery, new Map());
-      this.batteries.delete(nativeId);
+    const deviceSensor = this.deviceSensors.get(nativeId);
+    if (deviceSensor) {
+      this.followDeviceSensor(deviceSensor, new Map());
+      this.deviceSensors.delete(nativeId);
       return;
     }
     const bound = this.bound.get(nativeId);
@@ -282,34 +293,36 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     return bound;
   }
 
-  private bindBattery(record: AdoptedSensor): DeviceBattery | undefined {
-    const deviceId = batteryDeviceId(record.nativeId);
-    if (!deviceId || record.type !== SensorType.Battery) return undefined;
-    const battery = new DeviceBattery(record.nativeId, deviceId, record.name);
-    this.batteries.set(record.nativeId, battery);
-    return battery;
+  private bindDeviceSensor(record: AdoptedSensor): DeviceSensor | undefined {
+    const parsed = parseDeviceSensorId(record.nativeId, record.type);
+    if (!parsed) return undefined;
+    const deviceSensor = new DeviceSensor(parsed.kind, record.nativeId, parsed.deviceId, record.name);
+    this.deviceSensors.set(record.nativeId, deviceSensor);
+    return deviceSensor;
   }
 
-  private discoverBatteries(registry: Registry, states: HaState[], discovered: DiscoveredSensor[]): DiscoveredSensor[] {
-    // only a device with something else to import offers its battery
-    const deviceIds = new Set(discovered.flatMap((sensor) => (sensor.device ? [sensor.device.id] : [])));
-    return [...deviceIds].flatMap((deviceId) => {
-      const entities = batteryEntities(registry, states, deviceId);
-      const level = levelEntity(entities);
-      if (!level) return [];
-      const entry = registry.byEntityId.get(level);
-      return [
-        {
-          id: deviceBatteryId(deviceId),
-          address: level,
-          name: entityDevice(registry, entry, SensorType.Battery)?.shortName ?? 'Battery',
-          type: SensorType.Battery,
-          room: areaName(registry, entry),
-          device: batteryDevice(registry, entities),
-          primary: false,
-        },
-      ];
+  private discoverDeviceSensors(registry: Registry, states: HaState[], discovered: DiscoveredSensor[]): DiscoveredSensor[] {
+    const withImports = new Set(discovered.flatMap((sensor) => (sensor.device ? [sensor.device.id] : [])));
+    const foreign = states.filter((state) => !this.isOwnEntity(registry, state.entity_id) && !this.cameraByEntity.has(state.entity_id));
+    return DEVICE_SENSOR_KINDS.flatMap((kind) => {
+      const deviceIds = kind.standalone ? partDevices(kind, registry, foreign) : withImports;
+      return [...deviceIds].flatMap((deviceId) => this.discoverDeviceSensor(kind, registry, states, deviceId) ?? []);
     });
+  }
+
+  private discoverDeviceSensor(kind: DeviceSensorKind, registry: Registry, states: HaState[], deviceId: string): DiscoveredSensor | undefined {
+    const entities = deviceSensorEntities(kind, registry, states, deviceId);
+    const anchor = anchorEntity(kind, entities);
+    if (!anchor) return undefined;
+    return {
+      id: deviceSensorId(kind, deviceId),
+      address: anchor,
+      name: kind.name,
+      type: kind.type,
+      room: areaName(registry, registry.byEntityId.get(anchor)),
+      device: deviceSensorDevice(kind, registry, entities),
+      primary: false,
+    };
   }
 
   private commandFor(nativeId: string, kind: ControlKind): CommandFn {
@@ -476,7 +489,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private resolveAll(registry: Registry): void {
     const counts: Record<Resolution, number> = { connected: 0, unavailable: 0, removed: 0, legacy: 0 };
     for (const bound of this.bound.values()) counts[this.resolve(bound, registry)]++;
-    for (const battery of this.batteries.values()) counts[this.resolveBattery(battery, registry)]++;
+    for (const deviceSensor of this.deviceSensors.values()) counts[this.resolveDeviceSensor(deviceSensor, registry)]++;
 
     if (counts.legacy > 0 && !this.legacyLogged) {
       this.legacyLogged = true;
@@ -487,7 +500,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       );
     }
 
-    const adopted = this.bound.size + this.batteries.size;
+    const adopted = this.bound.size + this.deviceSensors.size;
     const summary = `${adopted} adopted entities: ${counts.connected} connected, ${counts.unavailable} unavailable, ${counts.removed + counts.legacy} removed`;
     if (summary !== this.lastSummary) {
       this.lastSummary = summary;
@@ -528,25 +541,25 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     return this.applyState(bound, state, false);
   }
 
-  private resolveBattery(battery: DeviceBattery, registry: Registry): Resolution {
-    const entities = registry.devices.has(battery.deviceId) ? batteryEntities(registry, this.lastStates.values(), battery.deviceId) : new Map();
-    this.followBattery(battery, entities);
-    const level = battery.levelEntityId;
-    if (!level) {
-      battery.sensor.setSourceState('removed');
+  private resolveDeviceSensor(deviceSensor: DeviceSensor, registry: Registry): Resolution {
+    const { kind, deviceId, sensor } = deviceSensor;
+    const entities = registry.devices.has(deviceId) ? deviceSensorEntities(kind, registry, this.lastStates.values(), deviceId) : new Map<string, string>();
+    this.followDeviceSensor(deviceSensor, entities);
+    if (!deviceSensor.anchorEntityId) {
+      sensor.setSourceState('removed');
       return 'removed';
     }
-    battery.sensor.setDeviceInfo(batteryDevice(registry, entities), { primary: false });
-    for (const entityId of battery.entityIds) battery.apply(entityId, this.lastStates.get(entityId));
-    return battery.sensor.sourceState === 'connected' ? 'connected' : 'unavailable';
+    sensor.setDeviceInfo(deviceSensorDevice(kind, registry, entities), { primary: false });
+    for (const entityId of deviceSensor.entityIds) deviceSensor.apply(entityId, this.lastStates.get(entityId));
+    return sensor.sourceState === 'connected' ? 'connected' : 'unavailable';
   }
 
-  private followBattery(battery: DeviceBattery, entities: Map<string, BatteryPart>): void {
-    for (const entityId of battery.entityIds) {
-      if (this.batteryByEntity.get(entityId) === battery) this.batteryByEntity.delete(entityId);
+  private followDeviceSensor(deviceSensor: DeviceSensor, entities: Map<string, string>): void {
+    for (const entityId of deviceSensor.entityIds) {
+      if (this.deviceSensorByEntity.get(entityId) === deviceSensor) this.deviceSensorByEntity.delete(entityId);
     }
-    battery.follow(entities);
-    for (const entityId of entities.keys()) this.batteryByEntity.set(entityId, battery);
+    deviceSensor.follow(entities);
+    for (const entityId of entities.keys()) this.deviceSensorByEntity.set(entityId, deviceSensor);
   }
 
   private applyState(bound: BoundSensor, state: HaState, live: boolean): 'connected' | 'unavailable' {
@@ -577,8 +590,8 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     for (const bound of this.bound.values()) {
       if (bound.entityId) bound.imported.sensor.setSourceState('unavailable');
     }
-    for (const battery of this.batteries.values()) {
-      if (battery.levelEntityId) battery.sensor.setSourceState('unavailable');
+    for (const deviceSensor of this.deviceSensors.values()) {
+      if (deviceSensor.anchorEntityId) deviceSensor.sensor.setSourceState('unavailable');
     }
     for (const camera of this.cameras.values()) camera.markUnavailable();
   }
@@ -591,13 +604,13 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private handleStateChanged(entityId: string, state: HaState | null): void {
     this.cameraByEntity.get(entityId)?.handleState(entityId, state);
     const bound = this.byEntityId.get(entityId);
-    const battery = this.batteryByEntity.get(entityId);
+    const deviceSensor = this.deviceSensorByEntity.get(entityId);
     if (state && this.isTracked(state, this.doorbellIds())) {
       this.lastStates.set(entityId, state);
     } else if (!state) {
       this.lastStates.delete(entityId);
     }
-    battery?.apply(entityId, state ?? undefined);
+    deviceSensor?.apply(entityId, state ?? undefined);
     if (!bound) return;
 
     if (!state) {
@@ -648,7 +661,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   }
 
   private isTracked(state: HaState, doorbells: ReadonlySet<string>): boolean {
-    return this.byEntityId.has(state.entity_id) || this.importableType(state, doorbells) !== undefined || isBatteryState(this.registry, state);
+    return this.byEntityId.has(state.entity_id) || this.importableType(state, doorbells) !== undefined || isDeviceSensorState(this.registry, state);
   }
 
   private importableType(state: HaState, doorbells: ReadonlySet<string>): SensorType | undefined {

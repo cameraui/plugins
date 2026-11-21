@@ -10,7 +10,7 @@ Create a long-lived access token in Home Assistant (Profile > Security) and ente
 
 Every entity with a supported device class is offered under Discovered in the Sensors view, nothing comes over until you adopt it. Unsupported device classes are skipped. Entities that camera.ui itself exports to Home Assistant are never offered. An entity you don't want can be hidden from the list there.
 
-Sensors that belong to a camera come in as what they detect, a person sensor as object detection for example. Binary sensors with the device class `sound` come in as audio sensors. Home Assistant has no doorbell class for binary sensors, so a doorbell button exposed as one (for example by Tapo Camera Control) goes into the Doorbell Entities setting. It is then offered as a doorbell that rings when the sensor turns on.
+Sensors that belong to a camera come in as what they detect, a person sensor as object detection for example. Binary sensors with the device class `sound` come in as audio sensors. Event entities with the device class `button` come in as buttons, and the air quality readings of a device (AQI, PM2.5, PM10, VOC and NO₂) as one air quality sensor. Home Assistant has no doorbell class for binary sensors, so a doorbell button exposed as one (for example by Tapo Camera Control) goes into the Doorbell Entities setting. It is then offered as a doorbell that rings when the sensor turns on.
 
 Imported sensors show up in the Sensors view. Assigning one to a camera makes it a detection trigger for that camera, exactly like a native sensor.
 

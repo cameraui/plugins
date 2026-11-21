@@ -1,12 +1,34 @@
-import { AudioSensor, BatteryCapability, BatteryInfo, ChargingState, MotionSensor, ObjectSensor } from '@camera.ui/sdk';
+import {
+  AirQualityCapability,
+  AirQualityInfo,
+  AirQualityProperty,
+  AudioSensor,
+  BatteryCapability,
+  BatteryInfo,
+  ChargingState,
+  MotionSensor,
+  ObjectSensor,
+} from '@camera.ui/sdk';
 
 import { importOptions } from './types.js';
 
-import type { ObjectDetectionLabel } from '@camera.ui/sdk';
+import type { AirQualityReading, ObjectDetectionLabel } from '@camera.ui/sdk';
 
 // event entities only say that something happened, hold it like a camera plugin holds a push
 const PULSE_MS = 10_000;
 const FULL_FRAME = { x: 0, y: 0, width: 1, height: 1 };
+const AIR_QUALITY_CAPABILITIES: Record<AirQualityReading, AirQualityCapability> = {
+  [AirQualityProperty.Aqi]: AirQualityCapability.Aqi,
+  [AirQualityProperty.Pm25]: AirQualityCapability.Pm25,
+  [AirQualityProperty.Pm10]: AirQualityCapability.Pm10,
+  [AirQualityProperty.Voc]: AirQualityCapability.Voc,
+  [AirQualityProperty.No2]: AirQualityCapability.No2,
+};
+// to μg/m³, no2 at 20 °C and 1 atm the way home assistant converts it
+const MICROGRAMS_PER_UNIT: Partial<Record<AirQualityReading, Record<string, number>>> = {
+  [AirQualityProperty.Voc]: { 'μg/m³': 1, 'mg/m³': 1000 },
+  [AirQualityProperty.No2]: { 'μg/m³': 1, ppb: 1.9125, ppm: 1912.5 },
+};
 
 export interface CameraDetector<T> {
   set(key: string, value: T, on: boolean): void;
@@ -156,5 +178,25 @@ export class HaBatteryInfo extends BatteryInfo {
       return;
     }
     this.setCharging(state === 'on' ? ChargingState.Charging : ChargingState.NotCharging);
+  }
+}
+
+export class HaAirQualityInfo extends AirQualityInfo {
+  constructor(nativeId: string, name = 'Home Assistant Air Quality') {
+    super(name, importOptions(nativeId));
+  }
+
+  public follow(parts: ReadonlySet<AirQualityReading>): void {
+    const capabilities = [...parts].map((part) => AIR_QUALITY_CAPABILITIES[part]).sort();
+    if (capabilities.join() !== [...this.capabilities].sort().join()) this.capabilities = capabilities;
+  }
+
+  public apply(part: AirQualityReading, state: string, unit: string | undefined): void {
+    const factors = MICROGRAMS_PER_UNIT[part];
+    // the micro sign and the greek mu look alike, integrations use both
+    const factor = factors ? factors[unit?.replace('µ', 'μ') ?? ''] : 1;
+    const value = Number(state);
+    if (factor === undefined || Number.isNaN(value)) return;
+    this.setReading(part, value * factor);
   }
 }

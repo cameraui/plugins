@@ -15,7 +15,7 @@ const DEVICE_CLASS_ALIASES: Record<string, string> = {
 const SKIPPED_DEVICE_CLASSES = new Set(['battery']);
 
 export type EntityMapping =
-  { kind: 'binary'; meta: SensorMeta } | { kind: 'measurement'; meta: SensorMeta } | { kind: 'motion' } | { kind: 'audio' } | { kind: 'doorbell' };
+  { kind: 'binary'; meta: SensorMeta } | { kind: 'measurement'; meta: SensorMeta } | { kind: 'motion' } | { kind: 'audio' } | { kind: 'doorbell' } | { kind: 'button' };
 
 const binaryMetas = new Map<string, SensorMeta>();
 const measurementMetas = new Map<string, SensorMeta>();
@@ -54,6 +54,10 @@ export function mapEntity(state: HaState): EntityMapping | undefined {
 
   if (domain === 'event' && deviceClass === 'doorbell') {
     return { kind: 'doorbell' };
+  }
+
+  if (domain === 'event' && deviceClass === 'button') {
+    return { kind: 'button' };
   }
 
   return undefined;
