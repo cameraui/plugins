@@ -27,8 +27,8 @@ import {
 import { Categories, Characteristic, Service } from '../hap.js';
 import { isLightControl } from '../utils/utils.js';
 
-import type { Disposable, LightControlLike, LoggerService, SensorLike } from '@camera.ui/sdk';
-import type { Accessory, CharacteristicValue } from '../hap.js';
+import type { Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertySpec } from '@camera.ui/sdk';
+import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 
 type HAPServiceConstructor = any;
 
@@ -43,6 +43,8 @@ interface PropertyBinding {
   props?: { minValue?: number; maxValue?: number };
   writable?: boolean;
 }
+
+type CommandProps = Pick<CharacteristicProps, 'minValue' | 'maxValue' | 'minStep' | 'validValues'>;
 
 interface TriggerBinding {
   property: string;
@@ -382,12 +384,19 @@ function bindConfiguredService(
 ): SensorServiceBinding {
   const service = accessory.addService(config.serviceType, name, subtype);
   const subscriptions: Disposable[] = [];
+  const narrowable: { binding: PropertyBinding; char: Characteristic; base: CommandProps }[] = [];
 
   for (const binding of config.bindings) {
     const char = service.getCharacteristic(binding.characteristic);
 
     if (binding.props) {
       char.setProps(binding.props);
+    }
+
+    if (binding.writable && !binding.toHAP) {
+      const base = commandProps(char);
+      narrowable.push({ binding, char, base });
+      narrowProps(char, base, sensor.propertySpecs[binding.property]);
     }
 
     if (binding.writable) {
@@ -420,6 +429,10 @@ function bindConfiguredService(
         }
       }
     }),
+
+    sensor.onPropertySpecsChanged.subscribe((specs) => {
+      for (const { binding, char, base } of narrowable) narrowProps(char, base, specs[binding.property]);
+    }),
   );
 
   return {
@@ -439,9 +452,25 @@ function toCharacteristicValue(char: Characteristic, binding: PropertyBinding, v
   return Math.min(char.props.maxValue ?? Infinity, Math.max(char.props.minValue ?? -Infinity, hapValue));
 }
 
+function commandProps(char: Characteristic): CommandProps {
+  const { minValue, maxValue, minStep, validValues } = char.props;
+  return { minValue, maxValue, minStep, validValues };
+}
+
+function narrowProps(char: Characteristic, base: CommandProps, spec: SensorPropertySpec | undefined): void {
+  const values = spec?.values && Object.values(spec.values).filter((value): value is number => typeof value === 'number');
+  char.setProps({
+    minValue: spec?.min ?? base.minValue ?? null,
+    maxValue: spec?.max ?? base.maxValue ?? null,
+    minStep: spec?.step ?? base.minStep ?? null,
+    validValues: values?.length ? values : (base.validValues ?? null),
+  });
+}
+
 function bindLightService(accessory: Accessory, sensor: LightControlLike, displayName: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
   const service = accessory.addService(Service.Lightbulb, displayName, subtype);
   const subscriptions: Disposable[] = [];
+  let brightnessBase: CommandProps | undefined;
 
   const addBrightnessCharacteristic = (): void => {
     if (service.testCharacteristic(Characteristic.Brightness)) {
@@ -450,6 +479,9 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
 
     logger.debug(`Adding brightness characteristic to light: ${displayName}`);
     service.addCharacteristic(Characteristic.Brightness);
+    const char = service.getCharacteristic(Characteristic.Brightness);
+    brightnessBase = commandProps(char);
+    narrowProps(char, brightnessBase, sensor.propertySpecs[LightProperty.Brightness]);
 
     service
       .getCharacteristic(Characteristic.Brightness)
@@ -496,6 +528,10 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
       if (capabilities.includes(LightCapability.Brightness)) {
         addBrightnessCharacteristic();
       }
+    }),
+
+    sensor.onPropertySpecsChanged.subscribe((specs) => {
+      if (brightnessBase) narrowProps(service.getCharacteristic(Characteristic.Brightness), brightnessBase, specs[LightProperty.Brightness]);
     }),
   );
 
