@@ -4,6 +4,7 @@
 - **Sensors of one device are one accessory in Home.** A door sensor that also reports temperature, say, shows as one accessory named after the device, with the device's battery on it. The accessory details show the device's manufacturer, model and firmware. Needs camera.ui 2.5.2.
 - **Sensor readings outside the range Home accepts no longer log a warning.** Home shows the nearest value it accepts.
 - **Presence sensors show as occupancy sensors.** They are occupied while the person is home. Needs camera.ui 2.5.2.
+- **Outlets show as outlets, and lights get their colors.** An outlet that reports its load shows in Home whether something plugged in draws power. A light that offers color temperature or color can be set to it from Home. Needs camera.ui 2.5.2.
 - **A security system offers only the modes it has.** Home leaves out the arm modes the alarm system lacks, and a light dims only within its range.
 
 ## [1.3.8]

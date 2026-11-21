@@ -26,6 +26,8 @@ export * from '@homebridge/hap-nodejs/dist/lib/datastream/DataStreamManagement.j
 
 export * from '@homebridge/hap-nodejs/dist/lib/Service.js';
 
+export * from '@homebridge/hap-nodejs/dist/lib/util/color-utils.js';
+
 export type * from '@homebridge/hap-nodejs/dist/types.js';
 
 export * from '@homebridge/hap-nodejs/dist/lib/model/HAPStorage.js';

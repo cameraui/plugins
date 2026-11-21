@@ -20,11 +20,14 @@ import {
   IlluminanceProperty,
   LeakProperty,
   LightCapability,
+  LightColorMode,
   LightProperty,
   LockProperty,
   LockState,
   MotionProperty,
   OccupancyProperty,
+  OutletCapability,
+  OutletProperty,
   PresenceProperty,
   SecuritySystemProperty,
   SecuritySystemState,
@@ -36,11 +39,11 @@ import {
   VibrationProperty,
 } from '@camera.ui/sdk';
 
-import { Categories, Characteristic, Service } from '../hap.js';
+import { Categories, Characteristic, ColorUtils, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
 import { generateValidAccessoryName, isBatteryInfo, isLightControl } from '../utils/utils.js';
 
-import type { BatteryInfoLike, Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertyChoice, SensorPropertySpec } from '@camera.ui/sdk';
+import type { BatteryInfoLike, Disposable, LightColor, LightControlLike, LoggerService, SensorLike, SensorPropertyChoice, SensorPropertySpec } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 
 type HAPServiceConstructor = any;
@@ -81,6 +84,13 @@ const BATTERY = 'battery';
 const DISPLAY = 'display';
 
 const NOT_EXPORTED = 'not exported';
+
+// HomeKit takes color temperatures from 140 to 500 mired
+const MIRED_MIN = 140;
+const MIRED_MAX = 500;
+
+// the Home app sends hue and saturation as two writes, the light gets them as one color
+const COLOR_WRITE_WINDOW = 50;
 
 type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof NOT_EXPORTED;
 
@@ -202,6 +212,25 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
         characteristic: Characteristic.On,
         defaultValue: false,
         writable: true,
+      },
+    ],
+  },
+  [SensorType.Outlet]: {
+    serviceType: Service.Outlet,
+    typeName: 'outlet',
+    category: Categories.OUTLET,
+    bindings: [
+      {
+        property: OutletProperty.On,
+        characteristic: Characteristic.On,
+        defaultValue: false,
+        writable: true,
+      },
+      {
+        property: OutletProperty.InUse,
+        characteristic: Characteristic.OutletInUse,
+        defaultValue: false,
+        capability: OutletCapability.InUse,
       },
     ],
   },
@@ -692,6 +721,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
   const service = accessory.addService(Service.Lightbulb, displayName, subtype);
   const subscriptions: Disposable[] = [];
   let brightnessBase: CommandProps | undefined;
+  let colorWrite: { color: Partial<LightColor>; done: Promise<void> } | undefined;
 
   const addBrightnessCharacteristic = (): void => {
     if (service.testCharacteristic(Characteristic.Brightness)) {
@@ -719,6 +749,58 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
     service.getCharacteristic(Characteristic.Brightness).updateValue(brightness as CharacteristicValue);
   };
 
+  const addColorTemperatureCharacteristic = (): void => {
+    if (service.testCharacteristic(Characteristic.ColorTemperature)) {
+      return;
+    }
+
+    logger.debug(`Adding color temperature characteristic to light: ${displayName}`);
+    const char = service.addCharacteristic(Characteristic.ColorTemperature).onSet(async (value: CharacteristicValue) => {
+      await sensor.updateValue(LightProperty.ColorTemperature, toKelvin(Number(value), sensor.propertySpecs[LightProperty.ColorTemperature]));
+    });
+    setMiredRange(char, sensor.propertySpecs[LightProperty.ColorTemperature], sensor.getValue(LightProperty.ColorTemperature) ?? 2700);
+    showColor();
+  };
+
+  const addColorCharacteristics = (): void => {
+    if (service.testCharacteristic(Characteristic.Hue)) {
+      return;
+    }
+
+    logger.debug(`Adding color characteristics to light: ${displayName}`);
+    service.addCharacteristic(Characteristic.Hue).onSet((value: CharacteristicValue) => writeColor({ hue: Number(value) }));
+    service.addCharacteristic(Characteristic.Saturation).onSet((value: CharacteristicValue) => writeColor({ saturation: Number(value) }));
+    showColor();
+  };
+
+  const writeColor = (part: Partial<LightColor>): Promise<void> => {
+    if (colorWrite) {
+      Object.assign(colorWrite.color, part);
+      return colorWrite.done;
+    }
+
+    const color = { ...part };
+    const done = new Promise<void>((resolve) => setTimeout(resolve, COLOR_WRITE_WINDOW)).then(async () => {
+      colorWrite = undefined;
+      await sensor.updateValue(LightProperty.Color, { hue: 0, saturation: 0, ...sensor.getValue(LightProperty.Color), ...color });
+    });
+    colorWrite = { color, done };
+    return done;
+  };
+
+  const showColor = (): void => {
+    const temperature = service.testCharacteristic(Characteristic.ColorTemperature) ? service.getCharacteristic(Characteristic.ColorTemperature) : undefined;
+    const mired = temperature && toMired(sensor.getValue(LightProperty.ColorTemperature) ?? 2700, temperature.props);
+    if (temperature && mired) temperature.updateValue(mired);
+
+    if (!service.testCharacteristic(Characteristic.Hue)) return;
+    // in white mode the Home app colors the tile from hue and saturation
+    const white = mired && sensor.getValue(LightProperty.ColorMode) !== LightColorMode.Color;
+    const color = white ? ColorUtils.colorTemperatureToHueAndSaturation(mired) : (sensor.getValue(LightProperty.Color) ?? { hue: 0, saturation: 0 });
+    service.getCharacteristic(Characteristic.Hue).updateValue(color.hue);
+    service.getCharacteristic(Characteristic.Saturation).updateValue(color.saturation);
+  };
+
   service
     .getCharacteristic(Characteristic.On)
     .onSet(async (value: CharacteristicValue) => {
@@ -732,9 +814,13 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
 
   service.getCharacteristic(Characteristic.On).updateValue((sensor.getValue(LightProperty.On) ?? false) as CharacteristicValue);
 
-  if (sensor.hasCapability(LightCapability.Brightness)) {
-    addBrightnessCharacteristic();
-  }
+  const addCapabilities = (capabilities: readonly string[]): void => {
+    if (capabilities.includes(LightCapability.Brightness)) addBrightnessCharacteristic();
+    if (capabilities.includes(LightCapability.ColorTemperature)) addColorTemperatureCharacteristic();
+    if (capabilities.includes(LightCapability.Color)) addColorCharacteristics();
+  };
+
+  addCapabilities(sensor.capabilities);
 
   subscriptions.push(
     sensor.onPropertyChanged.subscribe(({ property, value }) => {
@@ -742,17 +828,20 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
         service.getCharacteristic(Characteristic.On).updateValue(value as CharacteristicValue);
       } else if (property === LightProperty.Brightness && sensor.hasCapability(LightCapability.Brightness)) {
         service.getCharacteristic(Characteristic.Brightness).updateValue(value as CharacteristicValue);
+      } else if (property === LightProperty.ColorTemperature || property === LightProperty.Color || property === LightProperty.ColorMode) {
+        showColor();
       }
     }),
 
-    sensor.onCapabilitiesChanged.subscribe((capabilities) => {
-      if (capabilities.includes(LightCapability.Brightness)) {
-        addBrightnessCharacteristic();
-      }
-    }),
+    sensor.onCapabilitiesChanged.subscribe(addCapabilities),
 
     sensor.onPropertySpecsChanged.subscribe((specs) => {
       if (brightnessBase) narrowProps(service.getCharacteristic(Characteristic.Brightness), brightnessBase, specs[LightProperty.Brightness]);
+      if (service.testCharacteristic(Characteristic.ColorTemperature)) {
+        const char = service.getCharacteristic(Characteristic.ColorTemperature);
+        setMiredRange(char, specs[LightProperty.ColorTemperature], sensor.getValue(LightProperty.ColorTemperature) ?? 2700);
+        showColor();
+      }
     }),
   );
 
@@ -763,4 +852,28 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
       service.removeAllListeners();
     },
   };
+}
+
+function setMiredRange(char: Characteristic, spec: SensorPropertySpec | undefined, kelvin: number): void {
+  const range = {
+    minValue: spec?.max ? clampMired(1_000_000 / spec.max) : MIRED_MIN,
+    maxValue: spec?.min ? clampMired(1_000_000 / spec.min) : MIRED_MAX,
+  };
+  // setProps clamps a value outside the new range with a warning, so the value moves first
+  char.setProps({ minValue: MIRED_MIN, maxValue: MIRED_MAX });
+  char.updateValue(toMired(kelvin, range));
+  char.setProps(range);
+}
+
+function clampMired(mired: number): number {
+  return Math.min(MIRED_MAX, Math.max(MIRED_MIN, Math.round(mired)));
+}
+
+function toMired(kelvin: number, range: Pick<CharacteristicProps, 'minValue' | 'maxValue'>): number {
+  return Math.min(range.maxValue ?? MIRED_MAX, Math.max(range.minValue ?? MIRED_MIN, Math.round(1_000_000 / kelvin)));
+}
+
+function toKelvin(mired: number, spec: SensorPropertySpec | undefined): number {
+  // rounding the mired back can land a kelvin outside the light's range
+  return Math.min(spec?.max ?? Infinity, Math.max(spec?.min ?? 0, Math.round(1_000_000 / mired)));
 }
