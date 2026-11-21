@@ -2,25 +2,32 @@ import {
   GarageControl,
   GarageProperty,
   GarageState,
+  LightCapability,
+  LightColorMode,
   LightControl,
   LightProperty,
   LockControl,
   LockProperty,
   LockState,
+  OutletControl,
+  OutletProperty,
   SecuritySystem,
   SecuritySystemProperty,
   SecuritySystemState,
   SirenControl,
   SirenProperty,
+  SensorType,
+  sensorMeta,
   SwitchControl,
   SwitchProperty,
 } from '@camera.ui/sdk';
 
 import { importOptions } from './types.js';
 
-import type { HaState } from './types.js';
+import type { LightColor } from '@camera.ui/sdk';
+import type { HaState, HaStateAttributes } from './types.js';
 
-export type ControlKind = 'lock' | 'garage' | 'securitySystem' | 'switch' | 'light' | 'siren';
+export type ControlKind = 'lock' | 'garage' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
 
 export type CommandFn = (property: string, value: unknown) => Promise<void>;
 
@@ -29,6 +36,10 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
   [2, SecuritySystemState.AwayArm],
   [4, SecuritySystemState.NightArm],
 ];
+
+const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
+
+const KELVIN = sensorMeta(SensorType.Light)?.properties[LightProperty.ColorTemperature];
 
 export interface ServiceCall {
   domain: string;
@@ -117,7 +128,7 @@ export class HaSwitchControl extends SwitchControl {
   }
 }
 
-export class HaLightControl extends LightControl {
+export class HaOutletControl extends OutletControl {
   constructor(
     name: string,
     nativeId: string,
@@ -132,6 +143,42 @@ export class HaLightControl extends LightControl {
 
   override async updateValue(property: string, value: unknown): Promise<void> {
     this._writeState({ [property]: value });
+    await this.command(property, value);
+  }
+}
+
+export class HaLightControl extends LightControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  offerColorModes({ supported_color_modes: modes, min_color_temp_kelvin: min, max_color_temp_kelvin: max }: HaStateAttributes): void {
+    if (!Array.isArray(modes)) return;
+    const capabilities: LightCapability[] = [];
+    if (modes.some((mode) => mode !== 'onoff')) capabilities.push(LightCapability.Brightness);
+    if (modes.includes('color_temp')) capabilities.push(LightCapability.ColorTemperature);
+    if (modes.some((mode) => HA_COLOR_MODES.has(mode as string))) capabilities.push(LightCapability.Color);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+
+    if (typeof min === 'number' && typeof max === 'number') {
+      this.setPropertySpec(LightProperty.ColorTemperature, {
+        min: Math.max(Math.round(min), KELVIN?.min ?? 0),
+        max: Math.min(Math.round(max), KELVIN?.max ?? Infinity),
+      });
+    }
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    // the setters switch the color mode, Home Assistant reports the real one afterwards
+    await super.updateValue(property, value);
     await this.command(property, value);
   }
 }
@@ -155,7 +202,7 @@ export class HaSirenControl extends SirenControl {
   }
 }
 
-export type HaControl = HaLockControl | HaGarageControl | HaSecuritySystem | HaSwitchControl | HaLightControl | HaSirenControl;
+export type HaControl = HaLockControl | HaGarageControl | HaSecuritySystem | HaSwitchControl | HaOutletControl | HaLightControl | HaSirenControl;
 
 export function controlKindForEntity(state: HaState): ControlKind | undefined {
   const domain = state.entity_id.split('.')[0];
@@ -164,6 +211,7 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'lock') return 'lock';
   if (domain === 'cover' && ['garage', 'garage_door', 'gate'].includes(deviceClass)) return 'garage';
   if (domain === 'alarm_control_panel') return 'securitySystem';
+  if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
   if (domain === 'light') return 'light';
   if (domain === 'siren') return 'siren';
@@ -211,14 +259,13 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
       control.writeStates({ [SwitchProperty.On]: state.state === 'on' });
       break;
     }
+    case 'outlet': {
+      control.writeStates({ [OutletProperty.On]: state.state === 'on' });
+      break;
+    }
     case 'light': {
-      const on = state.state === 'on';
-      const brightness = state.attributes.brightness;
-      const partial: Record<string, unknown> = { [LightProperty.On]: on };
-      if (typeof brightness === 'number') {
-        partial[LightProperty.Brightness] = Math.round((brightness / 255) * 100);
-      }
-      control.writeStates(partial);
+      if (control instanceof HaLightControl) control.offerColorModes(state.attributes);
+      control.writeStates(lightState(state));
       break;
     }
     case 'siren': {
@@ -232,8 +279,11 @@ const LOCK_TARGET: string = LockProperty.TargetState;
 const GARAGE_TARGET: string = GarageProperty.TargetState;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
+const OUTLET_ON: string = OutletProperty.On;
 const LIGHT_ON: string = LightProperty.On;
 const LIGHT_BRIGHTNESS: string = LightProperty.Brightness;
+const LIGHT_COLOR_TEMPERATURE: string = LightProperty.ColorTemperature;
+const LIGHT_COLOR: string = LightProperty.Color;
 const SIREN_ACTIVE: string = SirenProperty.Active;
 
 export function commandToService(kind: ControlKind, entityId: string, property: string, value: unknown): ServiceCall | undefined {
@@ -261,9 +311,19 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       if (property !== SWITCH_ON) return undefined;
       // homeassistant.turn_on covers switch and input_boolean alike
       return { domain: 'homeassistant', service: value ? 'turn_on' : 'turn_off', data };
+    case 'outlet':
+      if (property !== OUTLET_ON) return undefined;
+      return { domain: 'switch', service: value ? 'turn_on' : 'turn_off', data };
     case 'light':
       if (property === LIGHT_BRIGHTNESS) {
         return { domain: 'light', service: 'turn_on', data: { ...data, brightness_pct: value } };
+      }
+      if (property === LIGHT_COLOR_TEMPERATURE) {
+        return { domain: 'light', service: 'turn_on', data: { ...data, color_temp_kelvin: value } };
+      }
+      if (property === LIGHT_COLOR) {
+        const { hue, saturation } = value as LightColor;
+        return { domain: 'light', service: 'turn_on', data: { ...data, hs_color: [hue, saturation] } };
       }
       if (property === LIGHT_ON) {
         return { domain: 'light', service: value ? 'turn_on' : 'turn_off', data };
@@ -285,9 +345,22 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
       return new HaSwitchControl(name, nativeId, command);
+    case 'outlet':
+      return new HaOutletControl(name, nativeId, command);
     case 'light':
       return new HaLightControl(name, nativeId, command);
     case 'siren':
       return new HaSirenControl(name, nativeId, command);
   }
+}
+
+function lightState({ state, attributes }: HaState): Record<string, unknown> {
+  const { brightness, color_mode: mode, color_temp_kelvin: kelvin, hs_color: hs } = attributes;
+  const partial: Record<string, unknown> = { [LightProperty.On]: state === 'on' };
+  if (typeof brightness === 'number') partial[LightProperty.Brightness] = Math.round((brightness / 255) * 100);
+  if (typeof kelvin === 'number') partial[LightProperty.ColorTemperature] = Math.round(kelvin);
+  if (Array.isArray(hs) && typeof hs[0] === 'number' && typeof hs[1] === 'number') partial[LightProperty.Color] = { hue: hs[0], saturation: hs[1] };
+  if (mode === 'color_temp') partial[LightProperty.ColorMode] = LightColorMode.Temperature;
+  else if (HA_COLOR_MODES.has(mode as string)) partial[LightProperty.ColorMode] = LightColorMode.Color;
+  return partial;
 }

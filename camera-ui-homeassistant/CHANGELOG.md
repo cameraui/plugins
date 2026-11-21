@@ -6,6 +6,7 @@
 - **Buttons and air quality.** Event entities with the device class Button come in as buttons with single, double and long presses. The air quality readings of a device (AQI, PM2.5, PM10, VOC and NO₂) come in as one air quality sensor.
 - **Alarm panels keep their modes.** An alarm panel offers in camera.ui, HomeKit and automations only the arm modes it has in Home Assistant.
 - **People come in as presence.** A person from Home Assistant shows whether they are home, and the zone while they are away.
+- **Lights bring their brightness and colors, outlets come in as outlets.** A light can be dimmed and set to the white tones and colors it has in Home Assistant. A switch with the device class Outlet comes in as an outlet when you adopt it, switches adopted before stay switches.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
 ## [1.1.1]

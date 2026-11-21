@@ -70,6 +70,7 @@ const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   garage: SensorType.Garage,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
+  outlet: SensorType.Outlet,
   light: SensorType.Light,
   siren: SensorType.Siren,
 };
