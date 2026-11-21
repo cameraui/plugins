@@ -5,6 +5,9 @@
 - **Sensor readings outside the range Home accepts no longer log a warning.** Home shows the nearest value it accepts.
 - **Presence sensors show as occupancy sensors.** They are occupied while the person is home. Needs camera.ui 2.5.2.
 - **Outlets show as outlets, and lights get their colors.** An outlet that reports its load shows in Home whether something plugged in draws power. A light that offers color temperature or color can be set to it from Home. Needs camera.ui 2.5.2.
+- **Covers and thermostats show in Home.** Blinds, shutters, awnings and curtains show as window coverings, with position, tilt and stop when the device has them. Doors and windows show as doors and windows. A thermostat shows the room temperature, what it is doing and the humidity, and switches between off, heat, cool and auto. Its temperatures show in the units set in camera.ui. Needs camera.ui 2.5.2.
+- **Buttons, access readers, air quality sensors, glass break sensors, chimes and displays show in Home.** A button triggers Home automations, access readers and glass break sensors show as contact sensors, a chime rings from a switch and a display gets a switch per preset. Needs camera.ui 2.5.2.
+- **Carbon monoxide, carbon dioxide, illuminance and vibration sensors reach Home.** The plugin knew them since 1.2.3, but camera.ui never handed them over.
 - **A security system offers only the modes it has.** Home leaves out the arm modes the alarm system lacks, and a light dims only within its range.
 
 ## [1.3.8]

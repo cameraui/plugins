@@ -1,8 +1,8 @@
 import { Accessory, AccessoryEventTypes, Characteristic, Service } from '../hap.js';
 import { generateValidAccessoryName, isBatteryInfo } from '../utils/utils.js';
-import { addSensorServices, sensorCategory } from './sensorAccessory.js';
+import { addSensorServices, displayUnits, sensorCategory } from './sensorAccessory.js';
 
-import type { LoggerService, SensorDevice, SensorLike } from '@camera.ui/sdk';
+import type { LoggerService, SensorDevice, SensorLike, UnitSystem } from '@camera.ui/sdk';
 import type { SensorServiceBinding } from './sensorAccessory.js';
 
 export class BridgedAccessory {
@@ -16,6 +16,7 @@ export class BridgedAccessory {
     private anchorId: string | undefined,
     sensor: SensorLike,
     private logger: LoggerService,
+    private unitSystem: UnitSystem,
   ) {
     this.accessory = new Accessory(accessoryName(sensor), accessoryUUID);
     this.accessory.on(AccessoryEventTypes.IDENTIFY, () => logger.debug(`${this.accessory.displayName} identified!`));
@@ -38,6 +39,15 @@ export class BridgedAccessory {
   public delete(sensorId: string): void {
     if (this.members.delete(sensorId) && this.members.size) {
       this.render();
+    }
+  }
+
+  public setUnitSystem(unitSystem: UnitSystem): void {
+    this.unitSystem = unitSystem;
+    for (const service of this.accessory.services) {
+      if (service.testCharacteristic(Characteristic.TemperatureDisplayUnits)) {
+        service.updateCharacteristic(Characteristic.TemperatureDisplayUnits, displayUnits(unitSystem));
+      }
     }
   }
 
@@ -68,7 +78,7 @@ export class BridgedAccessory {
     this.bindings = members.flatMap((sensor) => {
       const serviceName = device ? generateValidAccessoryName(sensor.primary ? device.name : (sensor.shortName ?? sensor.displayName)) : name;
       const subtype = sensor.id === this.anchorId ? undefined : sensor.id;
-      const binding = addSensorServices(this.accessory, sensor, serviceName, subtype, this.logger, () => this.render());
+      const binding = addSensorServices(this.accessory, sensor, serviceName, subtype, this.logger, () => this.render(), this.unitSystem);
       if (!binding) {
         return [];
       }

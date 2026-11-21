@@ -10,6 +10,10 @@ import {
   CarbonMonoxideProperty,
   ChimeProperty,
   ContactProperty,
+  CoverCapability,
+  CoverKind,
+  CoverProperty,
+  CoverState,
   DisplayCapability,
   DisplayProperty,
   DoorbellProperty,
@@ -36,15 +40,32 @@ import {
   SmokeProperty,
   SwitchProperty,
   TemperatureProperty,
+  ThermostatAction,
+  ThermostatCapability,
+  ThermostatMode,
+  ThermostatProperty,
+  UnitSystem,
   VibrationProperty,
 } from '@camera.ui/sdk';
 
-import { Categories, Characteristic, ColorUtils, Service } from '../hap.js';
+import { Categories, Characteristic, ColorUtils, Perms, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { generateValidAccessoryName, isBatteryInfo, isLightControl } from '../utils/utils.js';
+import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isLightControl, isThermostatControl } from '../utils/utils.js';
 
-import type { BatteryInfoLike, Disposable, LightColor, LightControlLike, LoggerService, SensorLike, SensorPropertyChoice, SensorPropertySpec } from '@camera.ui/sdk';
+import type {
+  BatteryInfoLike,
+  CoverControlLike,
+  Disposable,
+  LightColor,
+  LightControlLike,
+  LoggerService,
+  SensorLike,
+  SensorPropertyChoice,
+  SensorPropertySpec,
+  ThermostatControlLike,
+} from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
+import type { HomeKitSensorType } from './sensorTypes.js';
 
 type HAPServiceConstructor = any;
 
@@ -85,6 +106,10 @@ const DISPLAY = 'display';
 
 const NOT_EXPORTED = 'not exported';
 
+const COVER = 'cover';
+
+const THERMOSTAT = 'thermostat';
+
 // HomeKit takes color temperatures from 140 to 500 mired
 const MIRED_MIN = 140;
 const MIRED_MAX = 500;
@@ -92,7 +117,12 @@ const MIRED_MAX = 500;
 // the Home app sends hue and saturation as two writes, the light gets them as one color
 const COLOR_WRITE_WINDOW = 50;
 
-type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof NOT_EXPORTED;
+type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof NOT_EXPORTED;
+
+interface Range {
+  minValue: number;
+  maxValue: number;
+}
 
 const PRESS_EVENTS: Record<string, number> = {
   [ButtonPress.Single]: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
@@ -108,7 +138,28 @@ const AIR_QUALITY: Record<string, number> = {
   [AirQualityLevel.Poor]: Characteristic.AirQuality.POOR,
 };
 
-const SENSOR_SERVICES: Record<SensorType, SensorService> = {
+const COVER_SERVICES: Partial<Record<CoverKind, { serviceType: HAPServiceConstructor; category: Categories }>> = {
+  [CoverKind.Door]: { serviceType: Service.Door, category: Categories.DOOR },
+  [CoverKind.Window]: { serviceType: Service.Window, category: Categories.WINDOW },
+};
+
+const WINDOW_COVERING = { serviceType: Service.WindowCovering, category: Categories.WINDOW_COVERING };
+
+const HOMEKIT_MODES: Partial<Record<ThermostatMode, number>> = {
+  [ThermostatMode.Off]: Characteristic.TargetHeatingCoolingState.OFF,
+  [ThermostatMode.Heat]: Characteristic.TargetHeatingCoolingState.HEAT,
+  [ThermostatMode.Cool]: Characteristic.TargetHeatingCoolingState.COOL,
+  [ThermostatMode.HeatCool]: Characteristic.TargetHeatingCoolingState.AUTO,
+  [ThermostatMode.Auto]: Characteristic.TargetHeatingCoolingState.AUTO,
+};
+
+const TEMPERATURE_TARGETS: [characteristic: HAPCharacteristicConstructor, property: ThermostatProperty][] = [
+  [Characteristic.TargetTemperature, ThermostatProperty.TargetTemperature],
+  [Characteristic.HeatingThresholdTemperature, ThermostatProperty.TargetTemperatureLow],
+  [Characteristic.CoolingThresholdTemperature, ThermostatProperty.TargetTemperatureHigh],
+];
+
+const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Motion]: {
     serviceType: Service.MotionSensor,
     typeName: 'motion sensor',
@@ -468,23 +519,8 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
   },
   [SensorType.Light]: LIGHT,
   [SensorType.Display]: DISPLAY,
-  [SensorType.Object]: NOT_EXPORTED,
-  [SensorType.Audio]: NOT_EXPORTED,
-  [SensorType.Face]: NOT_EXPORTED,
-  [SensorType.FaceEmbedder]: NOT_EXPORTED,
-  [SensorType.PersonEmbedder]: NOT_EXPORTED,
-  [SensorType.Segmenter]: NOT_EXPORTED,
-  [SensorType.LicensePlate]: NOT_EXPORTED,
-  [SensorType.Classifier]: NOT_EXPORTED,
-  [SensorType.Clip]: NOT_EXPORTED,
-  [SensorType.ObjectAssist]: NOT_EXPORTED,
-  [SensorType.Gas]: NOT_EXPORTED,
-  [SensorType.Heat]: NOT_EXPORTED,
-  [SensorType.Cold]: NOT_EXPORTED,
-  [SensorType.Tamper]: NOT_EXPORTED,
-  [SensorType.Problem]: NOT_EXPORTED,
-  [SensorType.Power]: NOT_EXPORTED,
-  [SensorType.PTZ]: NOT_EXPORTED,
+  [SensorType.Cover]: COVER,
+  [SensorType.Thermostat]: THERMOSTAT,
   [SensorType.Battery]: BATTERY,
 };
 
@@ -503,6 +539,8 @@ export function sensorCategory(sensor: SensorLike): Categories {
   const spec = serviceSpec(sensor);
   if (spec === LIGHT) return Categories.LIGHTBULB;
   if (spec === DISPLAY) return Categories.SWITCH;
+  if (isCoverControl(sensor)) return coverService(sensor).category;
+  if (spec === THERMOSTAT) return Categories.THERMOSTAT;
   return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
 
@@ -513,12 +551,19 @@ export function addSensorServices(
   subtype: string | undefined,
   logger: LoggerService,
   relayout: () => void,
+  unitSystem: UnitSystem,
 ): SensorServiceBinding | undefined {
   if (isLightControl(sensor)) {
     return bindLightService(accessory, sensor, name, subtype, logger);
   }
   if (isBatteryInfo(sensor)) {
     return bindBatteryService(accessory, sensor, name, subtype, logger);
+  }
+  if (isCoverControl(sensor)) {
+    return bindCoverService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isThermostatControl(sensor)) {
+    return bindThermostatService(accessory, sensor, name, subtype, logger, unitSystem);
   }
 
   const spec = serviceSpec(sensor);
@@ -528,9 +573,13 @@ export function addSensorServices(
   return typeof spec === 'object' ? bindConfiguredService(accessory, sensor, name, subtype, spec, logger) : undefined;
 }
 
+export function displayUnits(unitSystem: UnitSystem): number {
+  return unitSystem === UnitSystem.Imperial ? Characteristic.TemperatureDisplayUnits.FAHRENHEIT : Characteristic.TemperatureDisplayUnits.CELSIUS;
+}
+
 function serviceSpec(sensor: SensorLike): SensorService {
   // a newer camera.ui can hand out a type this version does not know
-  return SENSOR_SERVICES[sensor.type] ?? NOT_EXPORTED;
+  return SENSOR_SERVICES[sensor.type as HomeKitSensorType] ?? NOT_EXPORTED;
 }
 
 function bindConfiguredService(
@@ -624,7 +673,11 @@ function toCharacteristicValue(char: Characteristic, binding: PropertyBinding, v
   if (typeof hapValue !== 'number') return hapValue;
   if (!Number.isFinite(hapValue)) return typeof char.value === 'number' ? char.value : binding.defaultValue;
 
-  return Math.min(char.props.maxValue ?? Infinity, Math.max(char.props.minValue ?? -Infinity, hapValue));
+  return clampToProps(char, hapValue);
+}
+
+function clampToProps(char: Characteristic, value: number): number {
+  return Math.min(char.props.maxValue ?? Infinity, Math.max(char.props.minValue ?? -Infinity, value));
 }
 
 function commandProps(char: Characteristic): CommandProps {
@@ -859,9 +912,13 @@ function setMiredRange(char: Characteristic, spec: SensorPropertySpec | undefine
     minValue: spec?.max ? clampMired(1_000_000 / spec.max) : MIRED_MIN,
     maxValue: spec?.min ? clampMired(1_000_000 / spec.min) : MIRED_MAX,
   };
+  setRange(char, range, toMired(kelvin, range));
+}
+
+function setRange(char: Characteristic, range: Range, value: number): void {
   // setProps clamps a value outside the new range with a warning, so the value moves first
-  char.setProps({ minValue: MIRED_MIN, maxValue: MIRED_MAX });
-  char.updateValue(toMired(kelvin, range));
+  char.setProps({ minValue: Math.min(char.props.minValue ?? range.minValue, range.minValue), maxValue: Math.max(char.props.maxValue ?? range.maxValue, range.maxValue) });
+  char.updateValue(Math.min(range.maxValue, Math.max(range.minValue, value)));
   char.setProps(range);
 }
 
@@ -876,4 +933,216 @@ function toMired(kelvin: number, range: Pick<CharacteristicProps, 'minValue' | '
 function toKelvin(mired: number, spec: SensorPropertySpec | undefined): number {
   // rounding the mired back can land a kelvin outside the light's range
   return Math.min(spec?.max ?? Infinity, Math.max(spec?.min ?? 0, Math.round(1_000_000 / mired)));
+}
+
+function coverService(sensor: CoverControlLike): { serviceType: HAPServiceConstructor; category: Categories } {
+  const kind = sensor.getValue(CoverProperty.Kind);
+  return (kind && COVER_SERVICES[kind]) ?? WINDOW_COVERING;
+}
+
+function bindCoverService(
+  accessory: Accessory,
+  sensor: CoverControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+): SensorServiceBinding {
+  const { serviceType } = coverService(sensor);
+  const service = accessory.addService(serviceType, name, subtype);
+  const current = service.getCharacteristic(Characteristic.CurrentPosition);
+  const target = service.getCharacteristic(Characteristic.TargetPosition);
+  const positionState = service.getCharacteristic(Characteristic.PositionState);
+  const obstruction = service.getCharacteristic(Characteristic.ObstructionDetected);
+  const tilts = serviceType === Service.WindowCovering;
+  const positioned = () => sensor.hasCapability(CoverCapability.Position);
+
+  const show = (): void => {
+    const state = sensor.getValue(CoverProperty.CurrentState);
+    current.updateValue(positioned() ? (sensor.getValue(CoverProperty.CurrentPosition) ?? 0) : stateAsPosition(state));
+    target.updateValue(positioned() ? (sensor.getValue(CoverProperty.TargetPosition) ?? 0) : sensor.getValue(CoverProperty.TargetState) === CoverState.Open ? 100 : 0);
+    positionState.updateValue(
+      state === CoverState.Opening
+        ? Characteristic.PositionState.INCREASING
+        : state === CoverState.Closing
+          ? Characteristic.PositionState.DECREASING
+          : Characteristic.PositionState.STOPPED,
+    );
+    obstruction.updateValue(sensor.getValue(CoverProperty.ObstructionDetected) ?? false);
+    if (service.testCharacteristic(Characteristic.TargetHorizontalTiltAngle)) {
+      service.getCharacteristic(Characteristic.CurrentHorizontalTiltAngle).updateValue(tiltAngle(sensor.getValue(CoverProperty.CurrentTilt) ?? 0));
+      service.getCharacteristic(Characteristic.TargetHorizontalTiltAngle).updateValue(tiltAngle(sensor.getValue(CoverProperty.TargetTilt) ?? 0));
+    }
+  };
+
+  const offer = (capabilities: readonly string[]): void => {
+    // without a position Home offers only open and closed
+    target.setProps({ minStep: capabilities.includes(CoverCapability.Position) ? 1 : 100 });
+
+    if (tilts && capabilities.includes(CoverCapability.Tilt) && !service.testCharacteristic(Characteristic.TargetHorizontalTiltAngle)) {
+      service.addCharacteristic(Characteristic.CurrentHorizontalTiltAngle);
+      service.addCharacteristic(Characteristic.TargetHorizontalTiltAngle).onSet(async (angle: CharacteristicValue) => {
+        await sensor.updateValue(CoverProperty.TargetTilt, Math.round(((Number(angle) + 90) / 180) * 100));
+      });
+    }
+
+    if (capabilities.includes(CoverCapability.Stop) && !service.testCharacteristic(Characteristic.HoldPosition)) {
+      service.addCharacteristic(Characteristic.HoldPosition).onSet(async (hold: CharacteristicValue) => {
+        if (hold) await sensor.updateValue(CoverProperty.Stop, true);
+      });
+    }
+
+    show();
+  };
+
+  target
+    .onSet(async (position: CharacteristicValue) => {
+      if (positioned()) {
+        await sensor.updateValue(CoverProperty.TargetPosition, position);
+      } else {
+        await sensor.updateValue(CoverProperty.TargetState, Number(position) >= 50 ? CoverState.Open : CoverState.Closed);
+      }
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`cover ${name} target changed to`, change.newValue);
+      }
+    });
+
+  offer(sensor.capabilities);
+
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(({ property }) => {
+      // a service cannot change its type, the accessory builds its services again
+      if (property === CoverProperty.Kind && coverService(sensor).serviceType !== serviceType) {
+        relayout();
+        return;
+      }
+      show();
+    }),
+    sensor.onCapabilitiesChanged.subscribe(offer),
+  ];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
+}
+
+function stateAsPosition(state: CoverState | undefined): number {
+  // open while not closed, a moving cover keeps its start so Home shows it moving
+  return state === CoverState.Closed || state === CoverState.Opening ? 0 : 100;
+}
+
+function tiltAngle(tilt: number): number {
+  return Math.round((tilt / 100) * 180 - 90);
+}
+
+function bindThermostatService(
+  accessory: Accessory,
+  sensor: ThermostatControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  unitSystem: UnitSystem,
+): SensorServiceBinding {
+  const service = accessory.addService(Service.Thermostat, name, subtype);
+  const currentMode = service.getCharacteristic(Characteristic.CurrentHeatingCoolingState);
+  const targetMode = service.getCharacteristic(Characteristic.TargetHeatingCoolingState);
+  const targetModeBase = commandProps(targetMode);
+  const offered = (capability: ThermostatCapability) => sensor.hasCapability(capability);
+  const targets = () => TEMPERATURE_TARGETS.filter(([characteristic]) => service.testCharacteristic(characteristic));
+
+  const bindTarget = ([characteristic, property]: (typeof TEMPERATURE_TARGETS)[number]): void => {
+    service.getCharacteristic(characteristic).onSet(async (temperature: CharacteristicValue) => {
+      await sensor.updateValue(property, temperature);
+    });
+  };
+
+  const show = (): void => {
+    const mode = sensor.getValue(ThermostatProperty.Mode) ?? ThermostatMode.Off;
+    const action = sensor.getValue(ThermostatProperty.Action);
+    // dry and fan only have no HomeKit mode, Home keeps showing the last one
+    const homeMode = HOMEKIT_MODES[mode];
+    if (homeMode !== undefined) targetMode.updateValue(homeMode);
+    const heating = offered(ThermostatCapability.Action) ? action === ThermostatAction.Heating || action === ThermostatAction.Preheating : mode === ThermostatMode.Heat;
+    const cooling = offered(ThermostatCapability.Action) ? action === ThermostatAction.Cooling : mode === ThermostatMode.Cool;
+    currentMode.updateValue(
+      heating ? Characteristic.CurrentHeatingCoolingState.HEAT : cooling ? Characteristic.CurrentHeatingCoolingState.COOL : Characteristic.CurrentHeatingCoolingState.OFF,
+    );
+
+    const temperature = sensor.getValue(ThermostatProperty.CurrentTemperature);
+    if (typeof temperature === 'number') service.getCharacteristic(Characteristic.CurrentTemperature).updateValue(temperature);
+    for (const [characteristic, property] of targets()) {
+      const char = service.getCharacteristic(characteristic);
+      const target = sensor.getValue(property);
+      if (typeof target === 'number') char.updateValue(clampToProps(char, target));
+    }
+    if (service.testCharacteristic(Characteristic.CurrentRelativeHumidity)) {
+      service.getCharacteristic(Characteristic.CurrentRelativeHumidity).updateValue(sensor.getValue(ThermostatProperty.CurrentHumidity) ?? 0);
+    }
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    const homeModes = Object.values(specs[ThermostatProperty.Mode]?.values ?? {}).flatMap((mode) => HOMEKIT_MODES[mode as ThermostatMode] ?? []);
+    targetMode.setProps({ validValues: homeModes.length ? [...new Set(homeModes)].sort((a, b) => a - b) : (targetModeBase.validValues ?? null) });
+    for (const [characteristic, property] of targets()) {
+      const char = service.getCharacteristic(characteristic);
+      const spec = specs[property];
+      if (spec?.step) char.setProps({ minStep: spec.step });
+      if (spec?.min !== undefined && spec.max !== undefined) setRange(char, { minValue: spec.min, maxValue: spec.max }, Number(sensor.getValue(property) ?? spec.min));
+    }
+  };
+
+  const offer = (capabilities: readonly string[]): void => {
+    if (capabilities.includes(ThermostatCapability.Range) && !service.testCharacteristic(Characteristic.HeatingThresholdTemperature)) {
+      TEMPERATURE_TARGETS.slice(1).forEach(bindTarget);
+    }
+    if (capabilities.includes(ThermostatCapability.Humidity) && !service.testCharacteristic(Characteristic.CurrentRelativeHumidity)) {
+      service.addCharacteristic(Characteristic.CurrentRelativeHumidity);
+    }
+    narrow(sensor.propertySpecs);
+    show();
+  };
+
+  targetMode
+    .onSet(async (homeMode: CharacteristicValue) => {
+      await sensor.updateValue(ThermostatProperty.Mode, thermostatMode(Number(homeMode), sensor.propertySpecs[ThermostatProperty.Mode]));
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`thermostat ${name} mode changed to`, change.newValue);
+      }
+    });
+
+  bindTarget(TEMPERATURE_TARGETS[0]);
+
+  // Home cannot change the unit, it follows the camera.ui setting
+  service
+    .getCharacteristic(Characteristic.TemperatureDisplayUnits)
+    .setProps({ perms: [Perms.NOTIFY, Perms.PAIRED_READ] })
+    .updateValue(displayUnits(unitSystem));
+
+  offer(sensor.capabilities);
+
+  const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onCapabilitiesChanged.subscribe(offer), sensor.onPropertySpecsChanged.subscribe(narrow)];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
+}
+
+function thermostatMode(homeMode: number, spec: SensorPropertySpec | undefined): ThermostatMode {
+  if (homeMode === Characteristic.TargetHeatingCoolingState.HEAT) return ThermostatMode.Heat;
+  if (homeMode === Characteristic.TargetHeatingCoolingState.COOL) return ThermostatMode.Cool;
+  if (homeMode === Characteristic.TargetHeatingCoolingState.OFF) return ThermostatMode.Off;
+  const offered = Object.values(spec?.values ?? {});
+  return offered.includes(ThermostatMode.HeatCool) || !offered.includes(ThermostatMode.Auto) ? ThermostatMode.HeatCool : ThermostatMode.Auto;
 }

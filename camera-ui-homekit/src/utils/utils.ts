@@ -7,6 +7,7 @@ import type {
   AudioStreamInfo,
   BatteryInfoLike,
   CameraAspectRatio,
+  CoverControlLike,
   DeviceStorage,
   Disposable,
   DoorbellTriggerLike,
@@ -14,6 +15,7 @@ import type {
   LoggerService,
   MotionSensorLike,
   SirenControlLike,
+  ThermostatControlLike,
   VideoStreamInfo,
 } from '@camera.ui/sdk';
 import type { H264Level, H264Profile } from '../hap.js';
@@ -163,6 +165,10 @@ export function isBatteryInfo(obj: any): obj is BatteryInfoLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Battery;
 }
 
+export function isCoverControl(obj: any): obj is CoverControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Cover;
+}
+
 export function isDoorbellTrigger(obj: any): obj is DoorbellTriggerLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Doorbell;
 }
@@ -177,6 +183,10 @@ export function isMotionSensor(obj: any): obj is MotionSensorLike {
 
 export function isSirenControl(obj: any): obj is SirenControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Siren;
+}
+
+export function isThermostatControl(obj: any): obj is ThermostatControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Thermostat;
 }
 
 export async function PromiseTimeout<T>(promise: Promise<T> | (() => Promise<T>), ms: number, cleanup?: () => void, errorMessage?: string): Promise<T> {

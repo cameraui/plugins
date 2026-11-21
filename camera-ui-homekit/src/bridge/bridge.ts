@@ -1,3 +1,4 @@
+import { UnitSystem } from '@camera.ui/sdk';
 import { randomBytes } from 'node:crypto';
 
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
@@ -32,6 +33,7 @@ export class SensorBridge {
   private pendingPlacements = new Set<string>();
   private placementTimer?: NodeJS.Timeout;
   private deviceIdentities: Record<string, BridgedDeviceIdentity> = {};
+  private unitSystem = UnitSystem.Metric;
 
   private get advertiser(): MDNSAdvertiser {
     return this.storage.values.bridgeAdvertiser.split(' (')[0] as MDNSAdvertiser;
@@ -42,6 +44,12 @@ export class SensorBridge {
     this.logger = platform.logger;
     this.storage = platform.storage;
     this.publishedExternalAccessories = platform.publishedExternalAccessories;
+
+    this.api.coreManager.onEvent.subscribe(({ type, data }) => {
+      if (type !== 'unitSystemChanged') return;
+      this.unitSystem = data.unitSystem;
+      for (const entry of this.accessories.values()) entry.setUnitSystem(this.unitSystem);
+    });
   }
 
   public get currentPort(): number | undefined {
@@ -54,6 +62,8 @@ export class SensorBridge {
 
   public async start(instanceId: string | undefined): Promise<void> {
     await this.settleIdentity(instanceId);
+    // camera.ui before 2.5.2 has no unit system
+    this.unitSystem = await this.api.coreManager.getUnitSystem().catch(() => UnitSystem.Metric);
     this.deviceIdentities = { ...this.storage.values.bridgeDevices };
     this.started = true;
     await this.publishBridge();
@@ -240,7 +250,7 @@ export class SensorBridge {
     }
 
     const identity = this.identity(sensor);
-    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger);
+    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger, this.unitSystem);
     for (const [sensorId, placedKey] of this.placements) {
       const waiting = this.sensors.get(sensorId);
       if (placedKey === key && waiting && waiting !== sensor) {
