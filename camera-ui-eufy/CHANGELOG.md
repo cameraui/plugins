@@ -2,7 +2,7 @@
 
 **Needs camera.ui 2.5.2.**
 
-- **Sensors of a Eufy device stay together.** A device with several sensors, a HomeBase with guard mode and siren for example, shows as one device in camera.ui, named like in the Eufy app. Sensors you adopted before join their device on the first start after the update.
+- **Sensors of a Eufy device stay together.** A device with several sensors, a HomeBase with guard mode and siren for example, shows as one device in camera.ui, named like in the Eufy app, an entry or motion sensor with its battery. Sensors you adopted before join their device on the first start after the update.
 - **Every eufyCam S3 Pro behind a HomeBase can be turned on and off.** Some of them showed no switch in camera.ui.
 - **The Floodlight Cam T8420 behind a HomeBase can be turned on and off.** camera.ui showed no switch for it before.
 - **The live view starts without a picture less often.** On some cameras it now and then stayed without a picture until the plugin connected again.

@@ -120,14 +120,21 @@ export class EufyAudioSensor extends AudioSensor {
 export class EufyBatteryInfo extends BatteryInfo implements BindableSensor {
   private lowAtLevel?: number;
 
-  constructor(public device: Device | undefined) {
-    super('Eufy Battery');
-    this.capabilities = device?.battery?.()?.charging === undefined ? [BatteryCapability.LowBattery] : [BatteryCapability.LowBattery, BatteryCapability.Charging];
+  constructor(
+    public device: Device | undefined,
+    name = 'Eufy Battery',
+    options?: SensorOptions,
+  ) {
+    super(name, options);
+    this.capabilities = batteryCapabilities(device);
   }
 
   public sync(): void {
     const level = batteryLevel(this.device);
     const charging = this.device?.battery?.()?.charging;
+    // a standalone battery learns its device only when it binds
+    const capabilities = batteryCapabilities(this.device);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
     if (level !== undefined) this.setLevel(level);
     if (charging !== undefined) this.setCharging(charging ? ChargingState.Charging : ChargingState.NotCharging);
 
@@ -549,4 +556,8 @@ async function runCommand(logger: LoggerService, action: string, fn: () => Promi
 function required<T>(value: T | false | undefined, name: string): T {
   if (value === undefined || value === false) throw new Error(`${name} is not connected to Eufy or does not support this`);
   return value;
+}
+
+function batteryCapabilities(device: Device | undefined): BatteryCapability[] {
+  return device?.battery?.()?.charging === undefined ? [BatteryCapability.LowBattery] : [BatteryCapability.LowBattery, BatteryCapability.Charging];
 }
