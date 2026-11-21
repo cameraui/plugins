@@ -25,6 +25,7 @@ import {
   LockState,
   MotionProperty,
   OccupancyProperty,
+  PresenceProperty,
   SecuritySystemProperty,
   SecuritySystemState,
   SensorType,
@@ -229,6 +230,19 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
     bindings: [
       {
         property: OccupancyProperty.Detected,
+        characteristic: Characteristic.OccupancyDetected,
+        defaultValue: false,
+        toHAP: (v) => (v ? Characteristic.OccupancyDetected.OCCUPANCY_DETECTED : Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED),
+      },
+    ],
+  },
+  [SensorType.Presence]: {
+    serviceType: Service.OccupancySensor,
+    typeName: 'presence sensor',
+    category: Categories.SENSOR,
+    bindings: [
+      {
+        property: PresenceProperty.Detected,
         characteristic: Characteristic.OccupancyDetected,
         defaultValue: false,
         toHAP: (v) => (v ? Characteristic.OccupancyDetected.OCCUPANCY_DETECTED : Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED),

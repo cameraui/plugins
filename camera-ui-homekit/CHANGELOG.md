@@ -3,6 +3,7 @@
 **After the update, check rooms and automations of sensors that share a device.** The main sensor keeps its room and automations. The other sensors of the device move into its accessory and need them set again.
 - **Sensors of one device are one accessory in Home.** A door sensor that also reports temperature, say, shows as one accessory named after the device, with the device's battery on it. The accessory details show the device's manufacturer, model and firmware. Needs camera.ui 2.5.2.
 - **Sensor readings outside the range Home accepts no longer log a warning.** Home shows the nearest value it accepts.
+- **Presence sensors show as occupancy sensors.** They are occupied while the person is home. Needs camera.ui 2.5.2.
 - **A security system offers only the modes it has.** Home leaves out the arm modes the alarm system lacks, and a light dims only within its range.
 
 ## [1.3.8]
