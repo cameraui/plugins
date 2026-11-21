@@ -4,7 +4,13 @@ export interface PluginStorageValues {
   bridgeAdvertiseAddress?: string;
   bridgeRepublishId: string;
   bridgeAdvertiser: string;
+  bridgeDevices?: Record<string, BridgedDeviceIdentity>;
   seenInstanceId?: string;
+}
+
+export interface BridgedDeviceIdentity {
+  seed: string;
+  anchor?: string;
 }
 
 export interface CameraStorageValues {

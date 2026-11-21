@@ -24,11 +24,11 @@ import {
   VibrationProperty,
 } from '@camera.ui/sdk';
 
-import { Accessory, AccessoryEventTypes, Categories, Characteristic, Service, uuid } from '../hap.js';
-import { generateValidAccessoryName, isLightControl } from '../utils/utils.js';
+import { Categories, Characteristic, Service } from '../hap.js';
+import { isLightControl } from '../utils/utils.js';
 
 import type { Disposable, LightControlLike, LoggerService, SensorLike } from '@camera.ui/sdk';
-import type { CharacteristicValue } from '../hap.js';
+import type { Accessory, CharacteristicValue } from '../hap.js';
 
 type HAPServiceConstructor = any;
 
@@ -58,7 +58,13 @@ interface SensorServiceConfig {
   trigger?: TriggerBinding;
 }
 
-const SENSOR_CONFIGS: Partial<Record<SensorType, SensorServiceConfig>> = {
+const LIGHT = 'light';
+
+const NOT_EXPORTED = 'not exported';
+
+type SensorService = SensorServiceConfig | typeof LIGHT | typeof NOT_EXPORTED;
+
+const SENSOR_SERVICES: Record<SensorType, SensorService> = {
   [SensorType.Motion]: {
     serviceType: Service.MotionSensor,
     typeName: 'motion sensor',
@@ -270,8 +276,6 @@ const SENSOR_CONFIGS: Partial<Record<SensorType, SensorServiceConfig>> = {
         property: IlluminanceProperty.Current,
         characteristic: Characteristic.CurrentAmbientLightLevel,
         defaultValue: 0.0001,
-        // HAP range is 0.0001-100000 lux
-        toHAP: (v) => Math.min(100_000, Math.max(0.0001, Number(v) || 0.0001)),
       },
     ],
   },
@@ -312,51 +316,71 @@ const SENSOR_CONFIGS: Partial<Record<SensorType, SensorServiceConfig>> = {
       },
     ],
   },
+  [SensorType.Light]: LIGHT,
+  [SensorType.Object]: NOT_EXPORTED,
+  [SensorType.Audio]: NOT_EXPORTED,
+  [SensorType.Face]: NOT_EXPORTED,
+  [SensorType.FaceEmbedder]: NOT_EXPORTED,
+  [SensorType.PersonEmbedder]: NOT_EXPORTED,
+  [SensorType.Segmenter]: NOT_EXPORTED,
+  [SensorType.LicensePlate]: NOT_EXPORTED,
+  [SensorType.Classifier]: NOT_EXPORTED,
+  [SensorType.Clip]: NOT_EXPORTED,
+  [SensorType.ObjectAssist]: NOT_EXPORTED,
+  [SensorType.Gas]: NOT_EXPORTED,
+  [SensorType.Heat]: NOT_EXPORTED,
+  [SensorType.Cold]: NOT_EXPORTED,
+  [SensorType.Tamper]: NOT_EXPORTED,
+  [SensorType.Problem]: NOT_EXPORTED,
+  [SensorType.Power]: NOT_EXPORTED,
+  [SensorType.PTZ]: NOT_EXPORTED,
+  [SensorType.Battery]: NOT_EXPORTED,
 };
 
-export interface BridgedSensorAccessory {
-  accessory: Accessory;
+export interface SensorServiceBinding {
+  service: Service;
   dispose: () => void;
 }
 
-export function buildSensorAccessory(sensor: SensorLike, republishId: string, logger: LoggerService): BridgedSensorAccessory | undefined {
-  const accessoryUUID = uuid.generate(`${republishId}-sensor-${sensor.id}`);
-  const displayName = generateValidAccessoryName(sensor.displayName || sensor.name);
+export function isBridgeable(sensor: SensorLike): boolean {
+  return serviceSpec(sensor) !== NOT_EXPORTED;
+}
 
+export function sensorCategory(sensor: SensorLike): Categories {
+  const spec = serviceSpec(sensor);
+  if (spec === LIGHT) return Categories.LIGHTBULB;
+  return spec === NOT_EXPORTED ? Categories.OTHER : spec.category;
+}
+
+export function addSensorService(
+  accessory: Accessory,
+  sensor: SensorLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+): SensorServiceBinding | undefined {
   if (isLightControl(sensor)) {
-    const accessory = createAccessory(sensor, displayName, accessoryUUID, Categories.LIGHTBULB, logger);
-    const dispose = bindLightService(accessory, sensor, displayName, logger);
-    return { accessory, dispose };
+    return bindLightService(accessory, sensor, name, subtype, logger);
   }
 
-  const config = SENSOR_CONFIGS[sensor.type];
-  if (!config) {
-    return undefined;
-  }
-
-  const accessory = createAccessory(sensor, displayName, accessoryUUID, config.category, logger);
-  const dispose = bindConfiguredService(accessory, sensor, displayName, config, logger);
-  return { accessory, dispose };
+  const spec = serviceSpec(sensor);
+  return typeof spec === 'object' ? bindConfiguredService(accessory, sensor, name, subtype, spec, logger) : undefined;
 }
 
-function createAccessory(sensor: SensorLike, displayName: string, accessoryUUID: string, category: Categories, logger: LoggerService): Accessory {
-  const accessory = new Accessory(displayName, accessoryUUID);
-  accessory.category = category;
-
-  const accessoryInformation = accessory.getService(Service.AccessoryInformation);
-  accessoryInformation?.setCharacteristic(Characteristic.Name, displayName);
-  accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, displayName);
-  accessoryInformation?.setCharacteristic(Characteristic.Manufacturer, 'camera.ui');
-  accessoryInformation?.setCharacteristic(Characteristic.Model, sensor.type);
-  accessoryInformation?.setCharacteristic(Characteristic.SerialNumber, sensor.id);
-
-  accessory.on(AccessoryEventTypes.IDENTIFY, () => logger.debug(`${displayName} identified!`));
-
-  return accessory;
+function serviceSpec(sensor: SensorLike): SensorService {
+  // a newer camera.ui can hand out a type this version does not know
+  return SENSOR_SERVICES[sensor.type] ?? NOT_EXPORTED;
 }
 
-function bindConfiguredService(accessory: Accessory, sensor: SensorLike, displayName: string, config: SensorServiceConfig, logger: LoggerService): () => void {
-  const service = accessory.addService(config.serviceType, displayName);
+function bindConfiguredService(
+  accessory: Accessory,
+  sensor: SensorLike,
+  name: string,
+  subtype: string | undefined,
+  config: SensorServiceConfig,
+  logger: LoggerService,
+): SensorServiceBinding {
+  const service = accessory.addService(config.serviceType, name, subtype);
   const subscriptions: Disposable[] = [];
 
   for (const binding of config.bindings) {
@@ -374,40 +398,49 @@ function bindConfiguredService(accessory: Accessory, sensor: SensorLike, display
 
     char.on('change', (change) => {
       if (change.oldValue !== change.newValue) {
-        logger.debug(`${config.typeName} ${displayName} ${binding.property} changed to`, change.newValue);
+        logger.debug(`${config.typeName} ${name} ${binding.property} changed to`, change.newValue);
       }
     });
 
-    const raw = (sensor.getValue(binding.property) as CharacteristicValue | undefined) ?? binding.defaultValue;
-    char.updateValue(binding.toHAP ? binding.toHAP(raw) : raw);
+    char.updateValue(toCharacteristicValue(char, binding, sensor.getValue(binding.property) ?? binding.defaultValue));
   }
 
   subscriptions.push(
     sensor.onPropertyChanged.subscribe(({ property, value }) => {
       if (property === config.trigger?.property && value === true) {
-        logger.debug(`${config.typeName} ${displayName} triggered`);
+        logger.debug(`${config.typeName} ${name} triggered`);
         service.getCharacteristic(config.trigger.characteristic).updateValue(config.trigger.triggerValue);
         return;
       }
 
       for (const binding of config.bindings) {
         if (property === binding.property) {
-          const hapValue = binding.toHAP ? binding.toHAP(value) : value;
-          service.getCharacteristic(binding.characteristic).updateValue(hapValue as CharacteristicValue);
+          const char = service.getCharacteristic(binding.characteristic);
+          char.updateValue(toCharacteristicValue(char, binding, value));
         }
       }
     }),
   );
 
-  return () => {
-    subscriptions.forEach((sub) => sub.dispose());
-    accessory.removeAllListeners();
-    service.removeAllListeners();
+  return {
+    service,
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
   };
 }
 
-function bindLightService(accessory: Accessory, sensor: LightControlLike, displayName: string, logger: LoggerService): () => void {
-  const service = accessory.addService(Service.Lightbulb, displayName);
+function toCharacteristicValue(char: Characteristic, binding: PropertyBinding, value: unknown): CharacteristicValue {
+  const hapValue = binding.toHAP ? binding.toHAP(value) : (value as CharacteristicValue);
+  if (typeof hapValue !== 'number') return hapValue;
+  if (!Number.isFinite(hapValue)) return typeof char.value === 'number' ? char.value : binding.defaultValue;
+
+  return Math.min(char.props.maxValue ?? Infinity, Math.max(char.props.minValue ?? -Infinity, hapValue));
+}
+
+function bindLightService(accessory: Accessory, sensor: LightControlLike, displayName: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
+  const service = accessory.addService(Service.Lightbulb, displayName, subtype);
   const subscriptions: Disposable[] = [];
 
   const addBrightnessCharacteristic = (): void => {
@@ -466,9 +499,11 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
     }),
   );
 
-  return () => {
-    subscriptions.forEach((sub) => sub.dispose());
-    accessory.removeAllListeners();
-    service.removeAllListeners();
+  return {
+    service,
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
   };
 }

@@ -14,6 +14,8 @@ export * from '@homebridge/hap-nodejs/dist/lib/model/AccessoryInfo.js';
 
 export * from '@homebridge/hap-nodejs/dist/lib/model/ControllerStorage.js';
 
+export * from '@homebridge/hap-nodejs/dist/lib/model/IdentifierCache.js';
+
 export * from '@homebridge/hap-nodejs/dist/lib/controller/CameraController.js';
 
 export * from '@homebridge/hap-nodejs/dist/lib/controller/SecureVideoController.js';

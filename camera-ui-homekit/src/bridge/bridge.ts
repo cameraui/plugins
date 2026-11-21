@@ -1,15 +1,17 @@
 import { randomBytes } from 'node:crypto';
 
-import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, Service, uuid } from '../hap.js';
+import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { filterBindAddresses, followInstance } from '../utils/utils.js';
-import { buildSensorAccessory } from './sensorAccessory.js';
+import { BridgedAccessory } from './bridgedAccessory.js';
+import { isBridgeable } from './sensorAccessory.js';
 
-import type { DeviceStorage, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
+import type { DeviceStorage, Disposable, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
 import type { MacAddress, MDNSAdvertiser, PublishInfo } from '../hap.js';
 import type HomeKit from '../index.js';
-import type { PluginStorageValues } from '../types.js';
-import type { BridgedSensorAccessory } from './sensorAccessory.js';
+import type { BridgedDeviceIdentity, PluginStorageValues } from '../types.js';
+
+const DEVICE_SETTLE_MS = 3000;
 
 export class SensorBridge {
   private api: PluginAPI;
@@ -24,7 +26,12 @@ export class SensorBridge {
   private publishing?: Promise<void>;
 
   private sensors = new Map<string, SensorLike>();
-  private entries = new Map<string, BridgedSensorAccessory>();
+  private deviceSubscriptions = new Map<string, Disposable>();
+  private accessories = new Map<string, BridgedAccessory>();
+  private placements = new Map<string, string>();
+  private pendingPlacements = new Set<string>();
+  private placementTimer?: NodeJS.Timeout;
+  private deviceIdentities: Record<string, BridgedDeviceIdentity> = {};
 
   private get advertiser(): MDNSAdvertiser {
     return this.storage.values.bridgeAdvertiser.split(' (')[0] as MDNSAdvertiser;
@@ -47,6 +54,7 @@ export class SensorBridge {
 
   public async start(instanceId: string | undefined): Promise<void> {
     await this.settleIdentity(instanceId);
+    this.deviceIdentities = { ...this.storage.values.bridgeDevices };
     this.started = true;
     await this.publishBridge();
   }
@@ -58,25 +66,36 @@ export class SensorBridge {
 
     this.sensors.set(sensor.id, sensor);
 
-    if (this.started) {
-      await this.syncSensor(sensor.id);
+    // camera.ui before 2.5.2 hands out sensors without device events
+    const subscription = sensor.onDeviceInfoChanged?.subscribe(() => this.queuePlacement(sensor.id));
+    if (subscription) {
+      this.deviceSubscriptions.set(sensor.id, subscription);
     }
+
+    if (!this.started) {
+      return;
+    }
+
+    // the sensors of a new device register one by one, its main sensor is known once all are there
+    if (this.published && sensor.deviceInfo && !this.deviceIdentities[sensor.deviceInfo.id]) {
+      this.queuePlacement(sensor.id);
+      return;
+    }
+
+    await this.syncSensor(sensor.id);
   }
 
   public async removeSensor(sensorId: string): Promise<void> {
     this.sensors.delete(sensorId);
+    this.deviceSubscriptions.get(sensorId)?.dispose();
+    this.deviceSubscriptions.delete(sensorId);
+    this.pendingPlacements.delete(sensorId);
 
     if (this.publishing) {
       await this.publishing;
     }
 
-    const entry = this.entries.get(sensorId);
-    if (entry) {
-      entry.dispose();
-      this.entries.delete(sensorId);
-      this.bridge?.removeBridgedAccessory(entry.accessory);
-      this.logger.debug(`Removed bridged accessory for sensor: ${sensorId}`);
-    }
+    this.unplace(sensorId);
   }
 
   public async republish(reset?: boolean): Promise<void> {
@@ -106,10 +125,13 @@ export class SensorBridge {
           await bridge.unpublish();
         }
       } finally {
-        for (const entry of this.entries.values()) {
+        clearTimeout(this.placementTimer);
+        this.pendingPlacements.clear();
+        for (const entry of this.accessories.values()) {
           entry.dispose();
         }
-        this.entries.clear();
+        this.accessories.clear();
+        this.placements.clear();
 
         bridge.removeAllListeners();
         this.bridge = undefined;
@@ -158,23 +180,123 @@ export class SensorBridge {
       return;
     }
 
-    if (this.entries.has(sensorId)) {
+    this.place([sensorId]);
+  }
+
+  private queuePlacement(sensorId: string): void {
+    this.pendingPlacements.add(sensorId);
+    clearTimeout(this.placementTimer);
+    this.placementTimer = setTimeout(() => {
+      this.flushPlacements().catch((error) => this.logger.error('Could not update the bridged sensors', error));
+    }, DEVICE_SETTLE_MS);
+  }
+
+  private async flushPlacements(): Promise<void> {
+    const sensorIds = [...this.pendingPlacements];
+    this.pendingPlacements.clear();
+
+    if (this.publishing) {
+      await this.publishing;
+    }
+
+    // an unpublished bridge places every sensor when it publishes
+    if (this.published) {
+      this.place(sensorIds);
+    }
+  }
+
+  private place(sensorIds: string[]): void {
+    // every sensor leaves its old accessory first, so a device can take over the accessory of its main sensor
+    const targets = sensorIds.map((sensorId) => {
+      const sensor = this.sensors.get(sensorId);
+      return { sensorId, sensor, key: sensor && isBridgeable(sensor) ? accessoryKey(sensor) : undefined };
+    });
+
+    for (const { sensorId, key } of targets) {
+      if (this.placements.get(sensorId) !== key) {
+        this.unplace(sensorId);
+      }
+    }
+
+    for (const { sensor, key } of targets) {
+      if (sensor && key) {
+        this.attach(sensor, key);
+      }
+    }
+  }
+
+  private attach(sensor: SensorLike, key: string): void {
+    this.placements.set(sensor.id, key);
+
+    const existing = this.accessories.get(key);
+    if (existing) {
+      existing.set(sensor);
       return;
     }
 
-    const sensor = this.sensors.get(sensorId);
-    if (!sensor || !this.bridge) {
+    const identity = this.identity(sensor);
+    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger);
+    this.accessories.set(key, entry);
+    this.bridge?.addBridgedAccessory(entry.accessory, !this.published);
+    this.logger.debug(`Added bridged accessory: ${entry.accessory.displayName}`);
+  }
+
+  private unplace(sensorId: string): void {
+    const key = this.placements.get(sensorId);
+    const entry = key ? this.accessories.get(key) : undefined;
+    this.placements.delete(sensorId);
+    if (!key || !entry) {
       return;
     }
 
-    const built = buildSensorAccessory(sensor, this.storage.values.bridgeRepublishId, this.logger);
-    if (!built) {
+    entry.delete(sensorId);
+    if (entry.size) {
       return;
     }
 
-    this.entries.set(sensorId, built);
-    this.bridge.addBridgedAccessory(built.accessory);
-    this.logger.debug(`Added bridged accessory for sensor: ${sensor.displayName}`);
+    this.accessories.delete(key);
+    this.bridge?.removeBridgedAccessory(entry.accessory);
+    entry.dispose();
+    this.logger.debug(`Removed bridged accessory: ${entry.accessory.displayName}`);
+  }
+
+  private identity(sensor: SensorLike): BridgedDeviceIdentity {
+    const device = sensor.deviceInfo;
+    if (!device) {
+      const taken = Object.values(this.deviceIdentities).some((identity) => identity.seed === `sensor-${sensor.id}`);
+      return { seed: taken ? `sensor-${sensor.id}-alone` : `sensor-${sensor.id}`, anchor: sensor.id };
+    }
+
+    const stored = this.deviceIdentities[device.id];
+    if (stored) {
+      return stored;
+    }
+
+    // the main sensor keeps its room and automations in the accessory it had alone
+    const members = [...this.sensors.values()].filter((member) => member.deviceInfo?.id === device.id && isBridgeable(member));
+    const main = members.find((member) => member.primary) ?? sensor;
+    const takeOver = this.hadOwnAccessory(main.id) && !this.isLive(`sensor-${main.id}`);
+    const identity: BridgedDeviceIdentity = takeOver ? { seed: `sensor-${main.id}`, anchor: main.id } : { seed: `device-${device.id}` };
+
+    this.deviceIdentities = { ...this.deviceIdentities, [device.id]: identity };
+    this.storage.setInternalValue('bridgeDevices', this.deviceIdentities).catch((error) => {
+      this.logger.error('Could not save the HomeKit accessory of a sensor device', error);
+    });
+    return identity;
+  }
+
+  private hadOwnAccessory(sensorId: string): boolean {
+    const cache = IdentifierCache.load(generateBridgeAddress(this.storage.values.bridgeRepublishId));
+    return cache?.getCache(this.accessoryUUID(`sensor-${sensorId}`)) !== undefined;
+  }
+
+  private isLive(seed: string): boolean {
+    const accessoryUUID = this.accessoryUUID(seed);
+    return [...this.accessories.values()].some((entry) => entry.accessory.UUID === accessoryUUID);
+  }
+
+  private accessoryUUID(seed: string): string {
+    return uuid.generate(`${this.storage.values.bridgeRepublishId}-${seed}`);
   }
 
   private publishBridge(republish?: boolean): Promise<void> {
@@ -248,19 +370,15 @@ export class SensorBridge {
     accessoryInformation?.setCharacteristic(Characteristic.Manufacturer, 'camera.ui');
     accessoryInformation?.setCharacteristic(Characteristic.Model, 'camera.ui Bridge');
 
-    for (const sensor of this.sensors.values()) {
-      const built = buildSensorAccessory(sensor, republishId, this.logger);
-      if (!built) {
-        continue;
-      }
-      this.entries.set(sensor.id, built);
-      bridge.addBridgedAccessory(built.accessory, true);
-    }
-
     this.bridge = bridge;
+    this.place([...this.sensors.keys()]);
   }
 }
 
 export function generateBridgeAddress(republishId: string): MacAddress {
   return mac.generate(`${republishId}-cameraui-bridge`);
+}
+
+function accessoryKey(sensor: SensorLike): string {
+  return sensor.deviceInfo ? `device:${sensor.deviceInfo.id}` : `sensor:${sensor.id}`;
 }
