@@ -5,6 +5,8 @@
 - **Entities of a device stay together.** Sensors from one Home Assistant device form one device in camera.ui, with the name, manufacturer and model from Home Assistant. The device's battery comes along as one battery sensor. Sensors you adopted before join their device on the first start after the update.
 - **Buttons and air quality.** Event entities with the device class Button come in as buttons with single, double and long presses. The air quality readings of a device (AQI, PM2.5, PM10, VOC and NO₂) come in as one air quality sensor.
 - **Alarm panels keep their modes.** An alarm panel offers in camera.ui, HomeKit and automations only the arm modes it has in Home Assistant.
+- **People come in as presence.** A person from Home Assistant shows whether they are home, and the zone while they are away.
+- **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
 ## [1.1.1]
 

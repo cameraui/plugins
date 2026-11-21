@@ -29,6 +29,7 @@ export const contract: PluginContract = {
     SensorType.Illuminance,
     SensorType.CarbonDioxide,
     SensorType.AirQuality,
+    SensorType.Presence,
     SensorType.Lock,
     SensorType.Garage,
     SensorType.SecuritySystem,

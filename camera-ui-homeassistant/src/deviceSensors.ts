@@ -4,6 +4,7 @@ import { HaAirQualityInfo, HaBatteryInfo } from './cameraSensors.js';
 import { entityDevice } from './devices.js';
 import { batteryEntity } from './integrations/generic.js';
 import { domainOf } from './integrations/helpers.js';
+import { entityUnit } from './mapping.js';
 
 import type { AirQualityReading, DeviceInfo, Sensor } from '@camera.ui/sdk';
 import type { HaState, Registry } from './types.js';
@@ -87,8 +88,7 @@ export class DeviceSensor {
     const known = state !== undefined && state.state !== 'unavailable' && state.state !== 'unknown';
     if (entityId === this.anchorEntityId) this.sensor.setSourceState(known ? 'connected' : 'unavailable');
     if (!known) return;
-    const unit = state.attributes.unit_of_measurement;
-    this.sensor.apply(part, state.state, typeof unit === 'string' ? unit : undefined);
+    this.sensor.apply(part, state.state, entityUnit(state));
   }
 }
 

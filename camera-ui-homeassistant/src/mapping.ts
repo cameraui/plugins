@@ -15,7 +15,13 @@ const DEVICE_CLASS_ALIASES: Record<string, string> = {
 const SKIPPED_DEVICE_CLASSES = new Set(['battery']);
 
 export type EntityMapping =
-  { kind: 'binary'; meta: SensorMeta } | { kind: 'measurement'; meta: SensorMeta } | { kind: 'motion' } | { kind: 'audio' } | { kind: 'doorbell' } | { kind: 'button' };
+  | { kind: 'binary'; meta: SensorMeta }
+  | { kind: 'measurement'; meta: SensorMeta }
+  | { kind: 'presence' }
+  | { kind: 'motion' }
+  | { kind: 'audio' }
+  | { kind: 'doorbell' }
+  | { kind: 'button' };
 
 const binaryMetas = new Map<string, SensorMeta>();
 const measurementMetas = new Map<string, SensorMeta>();
@@ -52,6 +58,11 @@ export function mapEntity(state: HaState): EntityMapping | undefined {
     return meta ? { kind: 'measurement', meta } : undefined;
   }
 
+  // a person already bundles its trackers, a router integration makes a device_tracker for every device in the network
+  if (domain === 'person') {
+    return { kind: 'presence' };
+  }
+
   if (domain === 'event' && deviceClass === 'doorbell') {
     return { kind: 'doorbell' };
   }
@@ -61,6 +72,11 @@ export function mapEntity(state: HaState): EntityMapping | undefined {
   }
 
   return undefined;
+}
+
+export function entityUnit(state: HaState): string | undefined {
+  const unit = state.attributes.unit_of_measurement;
+  return typeof unit === 'string' && unit.length ? unit : undefined;
 }
 
 export function entityDisplayName(state: HaState): string {

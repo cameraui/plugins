@@ -1,8 +1,21 @@
-import { ButtonPress, ButtonProperty, ButtonTrigger, DoorbellTrigger, MotionSensor, Sensor, SensorType, sensorMeta } from '@camera.ui/sdk';
+import {
+  ButtonPress,
+  ButtonProperty,
+  ButtonTrigger,
+  DoorbellTrigger,
+  MotionSensor,
+  PresenceSensor,
+  Sensor,
+  SensorType,
+  UnitSystem,
+  fromUnitSystem,
+  sensorMeta,
+  toUnitSystem,
+} from '@camera.ui/sdk';
 
 import { HaAudioSensor, HaObjectSensor } from './cameraSensors.js';
 import { applyControlState, controlKindForEntity, createControl } from './controls.js';
-import { mapEntity } from './mapping.js';
+import { entityUnit, mapEntity } from './mapping.js';
 import { importOptions } from './types.js';
 
 import type { SensorCategory, SensorMeta } from '@camera.ui/sdk';
@@ -13,6 +26,7 @@ import type { HaState } from './types.js';
 export class ImportedStateSensor extends Sensor<Record<string, unknown>> {
   readonly type: SensorType;
   readonly category: SensorCategory;
+  readonly unit: string | undefined;
 
   private readonly stateProperty: string;
 
@@ -21,6 +35,7 @@ export class ImportedStateSensor extends Sensor<Record<string, unknown>> {
     this.type = meta.type;
     this.category = meta.category;
     this.stateProperty = meta.semantics!.stateProperty;
+    this.unit = meta.properties[this.stateProperty]?.unit;
 
     const initial = meta.virtual?.properties?.[this.stateProperty] ?? (meta.properties[this.stateProperty]?.type === 'number' ? 0 : false);
     this._writeState({ [this.stateProperty]: initial });
@@ -35,6 +50,7 @@ export class ImportedStateSensor extends Sensor<Record<string, unknown>> {
 
 export type ImportedSensor =
   | { kind: 'binary' | 'measurement'; sensor: ImportedStateSensor }
+  | { kind: 'presence'; sensor: PresenceSensor }
   | { kind: 'motion'; sensor: MotionSensor }
   | { kind: 'object'; sensor: HaObjectSensor }
   | { kind: 'audio'; sensor: HaAudioSensor }
@@ -95,6 +111,7 @@ export function importableSensorType(state: HaState, doorbells: ReadonlySet<stri
   if (mapping.kind === 'audio') return SensorType.Audio;
   if (mapping.kind === 'doorbell') return SensorType.Doorbell;
   if (mapping.kind === 'button') return SensorType.Button;
+  if (mapping.kind === 'presence') return SensorType.Presence;
   return mapping.meta.type;
 }
 
@@ -128,6 +145,9 @@ function buildImportedSensor({ type, name, nativeId }: ImportSpec, commandFor: (
   if (type === SensorType.Button) {
     // which presses the entity offers is only known from its state
     return { kind: 'button', sensor: new ButtonTrigger(name, { ...importOptions(nativeId), presses: [ButtonPress.Double, ButtonPress.Long] }) };
+  }
+  if (type === SensorType.Presence) {
+    return { kind: 'presence', sensor: new PresenceSensor(name, importOptions(nativeId)) };
   }
 
   const meta = sensorMeta(type);
@@ -189,10 +209,23 @@ export function applyEntityState(imported: ImportedSensor, state: HaState, live:
     return;
   }
 
-  const value = Number(state.state);
-  if (!Number.isNaN(value)) {
-    imported.sensor.writeStateValue(value);
+  if (imported.kind === 'presence') {
+    const home = state.state === 'home';
+    imported.sensor.setDetected(home);
+    // away from home the state is the zone's name, or not_home outside every zone
+    imported.sensor.setZone(home || state.state === 'not_home' ? '' : state.state);
+    return;
   }
+
+  const value = Number(state.state);
+  if (Number.isNaN(value)) return;
+  imported.sensor.writeStateValue(inStoredUnit(value, entityUnit(state), imported.sensor.unit));
+}
+
+function inStoredUnit(value: number, unit: string | undefined, stored: string | undefined): number {
+  // Home Assistant reports in its own unit system, a temperature can arrive in °F
+  if (!unit || !stored || unit === stored) return value;
+  return toUnitSystem(value, stored, UnitSystem.Imperial).unit === unit ? fromUnitSystem(value, stored, UnitSystem.Imperial) : value;
 }
 
 function eventFired(imported: { lastEventState?: string }, state: HaState, live: boolean): boolean {
