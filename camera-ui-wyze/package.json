@@ -38,7 +38,8 @@
   "keywords": [
     "camera-ui-plugin",
     "wyze",
-    "cameras"
+    "cameras",
+    "wyze-cam"
   ],
   "license": "MIT",
   "repository": {

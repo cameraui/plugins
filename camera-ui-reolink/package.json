@@ -41,7 +41,10 @@
   "keywords": [
     "camera-ui-plugin",
     "reolink",
-    "baichuan"
+    "baichuan",
+    "cameras",
+    "doorbell",
+    "battery-camera"
   ],
   "repository": {
     "type": "git",

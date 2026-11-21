@@ -58,7 +58,11 @@
     "camera-ui-plugin",
     "homekit",
     "hub",
-    "bridge"
+    "bridge",
+    "homekit-secure-video",
+    "hksv",
+    "apple-home",
+    "cameras"
   ],
   "license": "MIT",
   "repository": {

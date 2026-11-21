@@ -53,7 +53,9 @@
     "onvif",
     "ptz",
     "motion",
-    "discovery"
+    "discovery",
+    "ip-camera",
+    "cameras"
   ],
   "license": "MIT",
   "repository": {

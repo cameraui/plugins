@@ -58,7 +58,8 @@
     "ocr",
     "alpr",
     "openvino",
-    "detection"
+    "detection",
+    "intel"
   ],
   "license": "MIT",
   "repository": {

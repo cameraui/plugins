@@ -59,7 +59,8 @@
     "onnx",
     "cuda",
     "legacy",
-    "detection"
+    "detection",
+    "nvidia"
   ],
   "license": "MIT",
   "repository": {

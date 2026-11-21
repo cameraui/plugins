@@ -54,7 +54,8 @@
     "camera-ui-plugin",
     "ring",
     "cameras",
-    "doorbell"
+    "doorbell",
+    "ring-doorbell"
   ],
   "license": "MIT",
   "repository": {

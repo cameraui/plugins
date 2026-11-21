@@ -53,7 +53,9 @@
     "camera-ui-plugin",
     "home-assistant",
     "sensors",
-    "smart-home"
+    "smart-home",
+    "homeassistant",
+    "cameras"
   ],
   "license": "MIT",
   "repository": {

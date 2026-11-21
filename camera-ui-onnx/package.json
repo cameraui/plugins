@@ -58,7 +58,9 @@
     "ocr",
     "alpr",
     "onnx",
-    "detection"
+    "detection",
+    "cuda",
+    "nvidia"
   ],
   "license": "MIT",
   "repository": {

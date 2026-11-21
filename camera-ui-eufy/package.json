@@ -57,7 +57,10 @@
     "cameras",
     "eufy",
     "doorbell",
-    "sensors"
+    "sensors",
+    "eufy-security",
+    "homebase",
+    "two-way-audio"
   ],
   "license": "MIT",
   "repository": {
