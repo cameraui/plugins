@@ -24,6 +24,7 @@ export interface HaConnectionTarget {
 export interface HaClientEvents {
   onStateChanged: (entityId: string, state: HaState | null) => void;
   onRegistryUpdated: (event: HaRegistryEvent) => void;
+  onDeviceRegistryUpdated: () => void;
   onBusEvent: (eventType: string, event: HaBusEvent) => void;
   onConnected: () => void;
   onDisconnected: () => void;
@@ -230,6 +231,7 @@ export class HaClient {
         this.logger.log(`Connected to Home Assistant (${this.target.apiUrl.replace(/\/api$/, '')})`);
         ws.send(JSON.stringify({ id: this.messageId++, type: 'subscribe_events', event_type: 'state_changed' }));
         ws.send(JSON.stringify({ id: this.messageId++, type: 'subscribe_events', event_type: 'entity_registry_updated' }));
+        ws.send(JSON.stringify({ id: this.messageId++, type: 'subscribe_events', event_type: 'device_registry_updated' }));
         for (const eventType of this.busEventTypes) ws.send(JSON.stringify({ id: this.messageId++, type: 'subscribe_events', event_type: eventType }));
         this.startPing(ws);
         this.events.onConnected();
@@ -251,6 +253,8 @@ export class HaClient {
           this.events.onStateChanged(message.event.data.entity_id, message.event.data.new_state);
         } else if (message.event.event_type === 'entity_registry_updated') {
           this.events.onRegistryUpdated(message.event.data);
+        } else if (message.event.event_type === 'device_registry_updated') {
+          this.events.onDeviceRegistryUpdated();
         } else {
           this.events.onBusEvent(message.event.event_type, message.event.data);
         }

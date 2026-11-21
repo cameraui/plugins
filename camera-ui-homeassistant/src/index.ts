@@ -2,6 +2,7 @@ import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 
 import { cameraConfig, cameraGroups, discoveredCamera, groupNativeId, HaCamera } from './cameras.js';
 import { commandToService } from './controls.js';
+import { entityDevice } from './devices.js';
 import { HaClient, resolveTarget } from './ha.js';
 import { busEventTypes, entityDetection } from './integrations/index.js';
 import { entityDisplayName } from './mapping.js';
@@ -214,7 +215,16 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       const type = this.importableType(state, doorbells);
       if (!type) continue;
       const entry = registry.byEntityId.get(entityId);
-      result.push({ id: entry?.id ?? entityId, address: entityId, name: entityDisplayName(state), type, room: areaName(registry, entry) });
+      const grouped = entityDevice(registry, entry, type);
+      result.push({
+        id: entry?.id ?? entityId,
+        address: entityId,
+        name: grouped?.shortName ?? entityDisplayName(state),
+        type,
+        room: areaName(registry, entry),
+        device: grouped?.device,
+        primary: grouped?.primary,
+      });
     }
     return result;
   }
@@ -286,6 +296,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       {
         onStateChanged: (entityId, state) => this.handleStateChanged(entityId, state),
         onRegistryUpdated: (event) => this.handleRegistryUpdated(event),
+        onDeviceRegistryUpdated: () => this.scheduleRegistrySync(),
         onBusEvent: (eventType, event) => this.handleBusEvent(eventType, event),
         onConnected: () => this.syncEntities(),
         onDisconnected: () => this.markAllUnavailable(),
@@ -459,6 +470,10 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     }
 
     this.attach(bound, entityId);
+    if (entry) {
+      const grouped = entityDevice(registry, entry, sensor.type);
+      sensor.setDeviceInfo(grouped?.device, { primary: grouped?.primary });
+    }
     const state = this.lastStates.get(entityId);
     if (!state) {
       sensor.setSourceState('unavailable');

@@ -1,3 +1,9 @@
+## [1.1.2]
+
+**Needs camera.ui 2.5.2.**
+
+- **Entities of a device stay together.** Sensors from one Home Assistant device form one device in camera.ui, with the name, manufacturer and model from Home Assistant. Sensors you adopted before join their device on the first start after the update.
+
 ## [1.1.1]
 
 **Needs camera.ui 2.5.0.**

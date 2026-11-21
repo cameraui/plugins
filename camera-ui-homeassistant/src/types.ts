@@ -105,5 +105,6 @@ export interface HaMessage {
   event?:
     | { event_type: 'state_changed'; data: HaStateEvent }
     | { event_type: 'entity_registry_updated'; data: HaRegistryEvent }
+    | { event_type: 'device_registry_updated'; data: unknown }
     | { event_type: `${string}_event`; data: HaBusEvent };
 }
