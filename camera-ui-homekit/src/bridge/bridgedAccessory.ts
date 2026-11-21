@@ -1,6 +1,6 @@
 import { Accessory, AccessoryEventTypes, Characteristic, Service } from '../hap.js';
 import { generateValidAccessoryName, isBatteryInfo } from '../utils/utils.js';
-import { addSensorService, sensorCategory } from './sensorAccessory.js';
+import { addSensorServices, sensorCategory } from './sensorAccessory.js';
 
 import type { LoggerService, SensorDevice, SensorLike } from '@camera.ui/sdk';
 import type { SensorServiceBinding } from './sensorAccessory.js';
@@ -52,7 +52,7 @@ export class BridgedAccessory {
   private render(): void {
     for (const binding of this.bindings) {
       binding.dispose();
-      this.accessory.removeService(binding.service);
+      binding.services.forEach((service) => this.accessory.removeService(service));
     }
 
     const members = [...this.members.values()].sort((a, b) => Number(b.id === this.anchorId) - Number(a.id === this.anchorId));
@@ -67,25 +67,39 @@ export class BridgedAccessory {
     let mainService: Service | undefined;
     this.bindings = members.flatMap((sensor) => {
       const serviceName = device ? generateValidAccessoryName(sensor.primary ? device.name : (sensor.shortName ?? sensor.displayName)) : name;
-      const binding = addSensorService(this.accessory, sensor, serviceName, sensor.id === this.anchorId ? undefined : sensor.id, this.logger);
+      const subtype = sensor.id === this.anchorId ? undefined : sensor.id;
+      const binding = addSensorServices(this.accessory, sensor, serviceName, subtype, this.logger, () => this.render());
       if (!binding) {
         return [];
       }
 
-      if (device) {
-        binding.service.addOptionalCharacteristic(Characteristic.ConfiguredName);
-        binding.service.setCharacteristic(Characteristic.ConfiguredName, serviceName);
+      for (const service of device ? binding.services : []) {
+        service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+        service.setCharacteristic(Characteristic.ConfiguredName, service.displayName);
       }
-      if (device && sensor === main) {
-        binding.service.setPrimaryService();
-        mainService = binding.service;
+      if (device && sensor === main && binding.services.length) {
+        mainService = binding.services[0];
+        mainService.setPrimaryService();
       }
       return [binding];
     });
 
-    const battery = this.bindings.find((binding) => binding.service.UUID === Service.Battery.UUID);
+    const services = this.bindings.flatMap((binding) => binding.services);
+    const battery = services.find((service) => service.UUID === Service.Battery.UUID);
     if (mainService && battery) {
-      mainService.addLinkedService(battery.service);
+      mainService.addLinkedService(battery);
+    }
+    this.labelButtons(services);
+  }
+
+  private labelButtons(services: Service[]): void {
+    // Home orders several buttons of one accessory by their label index
+    const buttons = services.some((service) => service.UUID === Service.StatelessProgrammableSwitch.UUID);
+    const label = this.accessory.getService(Service.ServiceLabel);
+    if (buttons && !label) {
+      this.accessory.addService(Service.ServiceLabel).setCharacteristic(Characteristic.ServiceLabelNamespace, Characteristic.ServiceLabelNamespace.ARABIC_NUMERALS);
+    } else if (!buttons && label) {
+      this.accessory.removeService(label);
     }
   }
 

@@ -1,10 +1,21 @@
 import {
+  AccessProperty,
+  AccessResult,
+  AirQualityCapability,
+  AirQualityLevel,
+  AirQualityProperty,
+  ButtonPress,
+  ButtonProperty,
   CarbonDioxideProperty,
   CarbonMonoxideProperty,
+  ChimeProperty,
   ContactProperty,
+  DisplayCapability,
+  DisplayProperty,
   DoorbellProperty,
   GarageProperty,
   GarageState,
+  GlassBreakProperty,
   HumidityProperty,
   IlluminanceProperty,
   LeakProperty,
@@ -26,9 +37,9 @@ import {
 
 import { Categories, Characteristic, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { isBatteryInfo, isLightControl } from '../utils/utils.js';
+import { generateValidAccessoryName, isBatteryInfo, isLightControl } from '../utils/utils.js';
 
-import type { BatteryInfoLike, Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertySpec } from '@camera.ui/sdk';
+import type { BatteryInfoLike, Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertyChoice, SensorPropertySpec } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 
 type HAPServiceConstructor = any;
@@ -43,6 +54,7 @@ interface PropertyBinding {
   fromHAP?: (value: CharacteristicValue) => unknown;
   props?: { minValue?: number; maxValue?: number };
   writable?: boolean;
+  capability?: string;
 }
 
 type CommandProps = Pick<CharacteristicProps, 'minValue' | 'maxValue' | 'minStep' | 'validValues'>;
@@ -50,7 +62,7 @@ type CommandProps = Pick<CharacteristicProps, 'minValue' | 'maxValue' | 'minStep
 interface TriggerBinding {
   property: string;
   characteristic: HAPCharacteristicConstructor;
-  triggerValue: CharacteristicValue;
+  toEvent: (value: unknown) => number | undefined;
 }
 
 interface SensorServiceConfig {
@@ -65,9 +77,25 @@ const LIGHT = 'light';
 
 const BATTERY = 'battery';
 
+const DISPLAY = 'display';
+
 const NOT_EXPORTED = 'not exported';
 
-type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof NOT_EXPORTED;
+type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof NOT_EXPORTED;
+
+const PRESS_EVENTS: Record<string, number> = {
+  [ButtonPress.Single]: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
+  [ButtonPress.Double]: Characteristic.ProgrammableSwitchEvent.DOUBLE_PRESS,
+  [ButtonPress.Long]: Characteristic.ProgrammableSwitchEvent.LONG_PRESS,
+};
+
+const AIR_QUALITY: Record<string, number> = {
+  [AirQualityLevel.Excellent]: Characteristic.AirQuality.EXCELLENT,
+  [AirQualityLevel.Good]: Characteristic.AirQuality.GOOD,
+  [AirQualityLevel.Fair]: Characteristic.AirQuality.FAIR,
+  [AirQualityLevel.Inferior]: Characteristic.AirQuality.INFERIOR,
+  [AirQualityLevel.Poor]: Characteristic.AirQuality.POOR,
+};
 
 const SENSOR_SERVICES: Record<SensorType, SensorService> = {
   [SensorType.Motion]: {
@@ -90,8 +118,39 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
     trigger: {
       property: DoorbellProperty.Ring,
       characteristic: Characteristic.ProgrammableSwitchEvent,
-      triggerValue: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
+      toEvent: (v) => (v === true ? Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS : undefined),
     },
+  },
+  [SensorType.Button]: {
+    serviceType: Service.StatelessProgrammableSwitch,
+    typeName: 'button',
+    category: Categories.PROGRAMMABLE_SWITCH,
+    bindings: [
+      {
+        property: ButtonProperty.Index,
+        characteristic: Characteristic.ServiceLabelIndex,
+        defaultValue: 1,
+        toHAP: (v) => (Number(v) || 0) + 1,
+      },
+    ],
+    trigger: {
+      property: ButtonProperty.Press,
+      characteristic: Characteristic.ProgrammableSwitchEvent,
+      toEvent: (v) => PRESS_EVENTS[String(v)],
+    },
+  },
+  [SensorType.Access]: {
+    serviceType: Service.ContactSensor,
+    typeName: 'access reader',
+    category: Categories.SENSOR,
+    bindings: [
+      {
+        property: AccessProperty.Result,
+        characteristic: Characteristic.ContactSensorState,
+        defaultValue: '',
+        toHAP: (v) => (v === AccessResult.Granted ? Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : Characteristic.ContactSensorState.CONTACT_DETECTED),
+      },
+    ],
   },
   [SensorType.Contact]: {
     serviceType: Service.ContactSensor,
@@ -113,6 +172,19 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
     bindings: [
       {
         property: SirenProperty.Active,
+        characteristic: Characteristic.On,
+        defaultValue: false,
+        writable: true,
+      },
+    ],
+  },
+  [SensorType.Chime]: {
+    serviceType: Service.Switch,
+    typeName: 'chime',
+    category: Categories.SWITCH,
+    bindings: [
+      {
+        property: ChimeProperty.Active,
         characteristic: Characteristic.On,
         defaultValue: false,
         writable: true,
@@ -240,6 +312,36 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
       },
     ],
   },
+  [SensorType.GlassBreak]: {
+    serviceType: Service.ContactSensor,
+    typeName: 'glass break sensor',
+    category: Categories.SENSOR,
+    bindings: [
+      {
+        property: GlassBreakProperty.Detected,
+        characteristic: Characteristic.ContactSensorState,
+        defaultValue: false,
+        toHAP: (v) => (v ? Characteristic.ContactSensorState.CONTACT_NOT_DETECTED : Characteristic.ContactSensorState.CONTACT_DETECTED),
+      },
+    ],
+  },
+  [SensorType.AirQuality]: {
+    serviceType: Service.AirQualitySensor,
+    typeName: 'air quality sensor',
+    category: Categories.SENSOR,
+    bindings: [
+      {
+        property: AirQualityProperty.Level,
+        characteristic: Characteristic.AirQuality,
+        defaultValue: '',
+        toHAP: (v) => AIR_QUALITY[String(v)] ?? Characteristic.AirQuality.UNKNOWN,
+      },
+      { property: AirQualityProperty.Pm25, characteristic: Characteristic.PM2_5Density, defaultValue: 0, capability: AirQualityCapability.Pm25 },
+      { property: AirQualityProperty.Pm10, characteristic: Characteristic.PM10Density, defaultValue: 0, capability: AirQualityCapability.Pm10 },
+      { property: AirQualityProperty.Voc, characteristic: Characteristic.VOCDensity, defaultValue: 0, capability: AirQualityCapability.Voc },
+      { property: AirQualityProperty.No2, characteristic: Characteristic.NitrogenDioxideDensity, defaultValue: 0, capability: AirQualityCapability.No2 },
+    ],
+  },
   [SensorType.CarbonMonoxide]: {
     serviceType: Service.CarbonMonoxideSensor,
     typeName: 'carbon monoxide sensor',
@@ -322,6 +424,7 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
     ],
   },
   [SensorType.Light]: LIGHT,
+  [SensorType.Display]: DISPLAY,
   [SensorType.Object]: NOT_EXPORTED,
   [SensorType.Audio]: NOT_EXPORTED,
   [SensorType.Face]: NOT_EXPORTED,
@@ -343,26 +446,30 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
 };
 
 export interface SensorServiceBinding {
-  service: Service;
+  services: Service[];
   dispose: () => void;
 }
 
 export function isBridgeable(sensor: SensorLike): boolean {
-  return serviceSpec(sensor) !== NOT_EXPORTED;
+  const spec = serviceSpec(sensor);
+  // a display shows up as its presets, without them there is nothing to switch
+  return spec === DISPLAY ? displayPresets(sensor).length > 0 : spec !== NOT_EXPORTED;
 }
 
 export function sensorCategory(sensor: SensorLike): Categories {
   const spec = serviceSpec(sensor);
   if (spec === LIGHT) return Categories.LIGHTBULB;
+  if (spec === DISPLAY) return Categories.SWITCH;
   return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
 
-export function addSensorService(
+export function addSensorServices(
   accessory: Accessory,
   sensor: SensorLike,
   name: string,
   subtype: string | undefined,
   logger: LoggerService,
+  relayout: () => void,
 ): SensorServiceBinding | undefined {
   if (isLightControl(sensor)) {
     return bindLightService(accessory, sensor, name, subtype, logger);
@@ -372,6 +479,9 @@ export function addSensorService(
   }
 
   const spec = serviceSpec(sensor);
+  if (spec === DISPLAY) {
+    return bindDisplayServices(accessory, sensor, name, subtype, logger, relayout);
+  }
   return typeof spec === 'object' ? bindConfiguredService(accessory, sensor, name, subtype, spec, logger) : undefined;
 }
 
@@ -391,8 +501,11 @@ function bindConfiguredService(
   const service = accessory.addService(config.serviceType, name, subtype);
   const subscriptions: Disposable[] = [];
   const narrowable: { binding: PropertyBinding; char: Characteristic; base: CommandProps }[] = [];
+  const bound = new Set<PropertyBinding>();
+  const offered = (binding: PropertyBinding, capabilities: readonly string[]) => !binding.capability || capabilities.includes(binding.capability);
 
-  for (const binding of config.bindings) {
+  const bind = (binding: PropertyBinding): void => {
+    bound.add(binding);
     const char = service.getCharacteristic(binding.characteristic);
 
     if (binding.props) {
@@ -418,17 +531,25 @@ function bindConfiguredService(
     });
 
     char.updateValue(toCharacteristicValue(char, binding, sensor.getValue(binding.property) ?? binding.defaultValue));
-  }
+  };
+
+  config.bindings.filter((binding) => offered(binding, sensor.capabilities)).forEach(bind);
+
+  const trigger = config.trigger;
+  const triggerChar = trigger && service.getCharacteristic(trigger.characteristic);
+  const triggerBase = triggerChar && commandProps(triggerChar);
+  if (trigger && triggerChar && triggerBase) narrowEvents(triggerChar, triggerBase, trigger, sensor.propertySpecs[trigger.property]);
 
   subscriptions.push(
     sensor.onPropertyChanged.subscribe(({ property, value }) => {
-      if (property === config.trigger?.property && value === true) {
+      const event = property === trigger?.property ? trigger.toEvent(value) : undefined;
+      if (triggerChar && event !== undefined) {
         logger.debug(`${config.typeName} ${name} triggered`);
-        service.getCharacteristic(config.trigger.characteristic).updateValue(config.trigger.triggerValue);
+        triggerChar.updateValue(event);
         return;
       }
 
-      for (const binding of config.bindings) {
+      for (const binding of bound) {
         if (property === binding.property) {
           const char = service.getCharacteristic(binding.characteristic);
           char.updateValue(toCharacteristicValue(char, binding, value));
@@ -436,13 +557,18 @@ function bindConfiguredService(
       }
     }),
 
+    sensor.onCapabilitiesChanged.subscribe((capabilities) => {
+      config.bindings.filter((binding) => !bound.has(binding) && offered(binding, capabilities)).forEach(bind);
+    }),
+
     sensor.onPropertySpecsChanged.subscribe((specs) => {
       for (const { binding, char, base } of narrowable) narrowProps(char, base, specs[binding.property]);
+      if (trigger && triggerChar && triggerBase) narrowEvents(triggerChar, triggerBase, trigger, specs[trigger.property]);
     }),
   );
 
   return {
-    service,
+    services: [service],
     dispose: () => {
       subscriptions.forEach((sub) => sub.dispose());
       service.removeAllListeners();
@@ -473,11 +599,74 @@ function narrowProps(char: Characteristic, base: CommandProps, spec: SensorPrope
   });
 }
 
+// a button names the presses it offers, HomeKit then lists only those for automations
+function narrowEvents(char: Characteristic, base: CommandProps, trigger: TriggerBinding, spec: SensorPropertySpec | undefined): void {
+  const events = spec?.values && Object.values(spec.values).flatMap((value) => trigger.toEvent(value) ?? []);
+  char.setProps({ validValues: events?.length ? events : (base.validValues ?? null) });
+}
+
+function displayPresets(sensor: SensorLike): SensorPropertyChoice[] {
+  return sensor.hasCapability(DisplayCapability.Presets) ? [...(sensor.propertySpecs[DisplayProperty.Preset]?.choices ?? [])] : [];
+}
+
+function bindDisplayServices(
+  accessory: Accessory,
+  sensor: SensorLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+): SensorServiceBinding {
+  const presets = displayPresets(sensor);
+  const services = presets.map((preset) => {
+    const service = accessory.addService(Service.Switch, generateValidAccessoryName(`${name} ${preset.label}`), `${subtype ?? sensor.id}:${preset.value}`);
+    service
+      .getCharacteristic(Characteristic.On)
+      .onSet(async (on: CharacteristicValue) => {
+        // an empty message clears the preset too
+        await sensor.updateValue(on ? DisplayProperty.Preset : DisplayProperty.Message, on ? preset.value : '');
+      })
+      .on('change', (change) => {
+        if (change.oldValue !== change.newValue) {
+          logger.debug(`Display ${name} preset ${preset.label} changed to`, change.newValue);
+        }
+      });
+    return { service, value: preset.value };
+  });
+
+  const update = (current: unknown): void => {
+    for (const { service, value } of services) service.getCharacteristic(Characteristic.On).updateValue(current === value);
+  };
+  update(sensor.getValue(DisplayProperty.Preset));
+
+  const layout = JSON.stringify(presets);
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(({ property, value }) => {
+      if (property === (DisplayProperty.Preset as string)) update(value);
+    }),
+    // the device can change its presets while it runs, every preset is a service of its own
+    sensor.onPropertySpecsChanged.subscribe(() => {
+      if (JSON.stringify(displayPresets(sensor)) !== layout) relayout();
+    }),
+    sensor.onCapabilitiesChanged.subscribe(() => {
+      if (JSON.stringify(displayPresets(sensor)) !== layout) relayout();
+    }),
+  ];
+
+  return {
+    services: services.map(({ service }) => service),
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      services.forEach(({ service }) => service.removeAllListeners());
+    },
+  };
+}
+
 function bindBatteryService(accessory: Accessory, sensor: BatteryInfoLike, name: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
   const service = accessory.addService(Service.Battery, name, subtype);
   const subscription = bindBatteryCharacteristics(service, sensor, logger);
   return {
-    service,
+    services: [service],
     dispose: () => {
       subscription.dispose();
       service.removeAllListeners();
@@ -554,7 +743,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
   );
 
   return {
-    service,
+    services: [service],
     dispose: () => {
       subscriptions.forEach((sub) => sub.dispose());
       service.removeAllListeners();
