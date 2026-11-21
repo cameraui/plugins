@@ -3,7 +3,7 @@ import { SensorType } from '@camera.ui/sdk';
 import { isCameraRecord } from './account.js';
 import { EufyContactSensor, EufyLeakSensor, EufyLockControl, EufyMotionSensor, EufySecuritySystem, EufySirenControl, EufySmokeSensor } from './sensors.js';
 
-import type { AdoptedSensor, DiscoveredSensor, LoggerService, SensorOptions } from '@camera.ui/sdk';
+import type { AdoptedSensor, DeviceInfo, DiscoveredSensor, LoggerService, SensorOptions } from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device, EufyDevice } from '@mega-yfue/eufy-sdk';
 
 const KINDS = {
@@ -18,6 +18,8 @@ const KINDS = {
 
 type StandaloneKind = keyof typeof KINDS;
 
+const PRIMARY_KINDS: StandaloneKind[] = ['lock', 'securitySystem', 'contact', 'motion', 'smoke', 'leak', 'siren'];
+
 type BindableStandalone = EufyContactSensor | EufyLockControl | EufySecuritySystem | EufySirenControl | EufyLeakSensor | EufySmokeSensor;
 
 export type StandaloneSensorInstance = EufyMotionSensor | BindableStandalone;
@@ -26,8 +28,13 @@ export class StandaloneSensor {
   constructor(
     public readonly nativeId: string,
     public readonly sn: string,
+    public readonly kind: StandaloneKind,
     public readonly sensor: StandaloneSensorInstance,
   ) {}
+
+  public join(record: EufyDevice, device: Device): void {
+    this.sensor.setDeviceInfo(deviceInfo(record, device), { primary: mainKind(standaloneKinds(record, device)) === this.kind });
+  }
 
   public bind(device: Device | undefined): void {
     if (!(this.sensor instanceof EufyMotionSensor)) this.sensor.device = device;
@@ -70,13 +77,15 @@ export class StandaloneSensor {
 
 export function discoverStandaloneSensors(record: EufyDevice, device: Device): DiscoveredSensor[] {
   const kinds = standaloneKinds(record, device);
+  const main = mainKind(kinds);
+  const info = deviceInfo(record, device);
   return kinds.map((kind) => ({
     id: standaloneNativeId(record.sn, kind),
-    name: kinds.length > 1 ? `${device.name} ${KINDS[kind].label}` : device.name,
+    name: KINDS[kind].label,
     type: KINDS[kind].type,
     address: record.sn,
-    manufacturer: 'Eufy',
-    model: device.modelName,
+    device: info,
+    primary: kind === main,
   }));
 }
 
@@ -87,7 +96,15 @@ export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerServ
   const options: SensorOptions = { nativeId: record.nativeId, address: parsed.sn };
   const sensor = buildSensor(parsed.kind, record.name, options, logger);
   sensor.setSourceState('unavailable');
-  return new StandaloneSensor(record.nativeId, parsed.sn, sensor);
+  return new StandaloneSensor(record.nativeId, parsed.sn, parsed.kind, sensor);
+}
+
+function deviceInfo(record: EufyDevice, device: Device): DeviceInfo {
+  return { id: record.sn, name: device.name, manufacturer: 'Eufy', model: device.modelName, serialNumber: record.sn };
+}
+
+function mainKind(kinds: StandaloneKind[]): StandaloneKind | undefined {
+  return PRIMARY_KINDS.find((kind) => kinds.includes(kind));
 }
 
 function standaloneKinds(record: EufyDevice, device: Device): StandaloneKind[] {

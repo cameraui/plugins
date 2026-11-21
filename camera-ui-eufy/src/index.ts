@@ -473,7 +473,9 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
     }
     try {
       const device = await account.getDevice(standalone.sn);
-      if (this.account === account && this.standalone.get(standalone.nativeId) === standalone) standalone.bind(device);
+      if (this.account !== account || this.standalone.get(standalone.nativeId) !== standalone) return;
+      standalone.join(record, device);
+      standalone.bind(device);
     } catch (error) {
       this.logger.warn(`Could not read Eufy device ${standalone.sn}: ${errorMessage(error)}`);
       standalone.bind(undefined);
