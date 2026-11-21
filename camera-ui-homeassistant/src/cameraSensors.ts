@@ -132,12 +132,16 @@ export class HaAudioSensor extends AudioSensor implements CameraDetector<string>
 export type BatteryPart = 'level' | 'low' | 'charging';
 
 export class HaBatteryInfo extends BatteryInfo {
-  constructor(nativeId: string, parts: ReadonlySet<BatteryPart>) {
-    super('Home Assistant Battery', importOptions(nativeId));
+  constructor(nativeId: string, parts: ReadonlySet<BatteryPart>, name = 'Home Assistant Battery') {
+    super(name, importOptions(nativeId));
+    this.follow(parts);
+  }
+
+  public follow(parts: ReadonlySet<BatteryPart>): void {
     const capabilities: BatteryCapability[] = [];
     if (parts.has('low')) capabilities.push(BatteryCapability.LowBattery);
     if (parts.has('charging')) capabilities.push(BatteryCapability.Charging);
-    this.capabilities = capabilities;
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
   }
 
   public apply(part: BatteryPart, state: string): void {

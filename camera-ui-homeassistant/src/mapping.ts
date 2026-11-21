@@ -11,7 +11,7 @@ const DEVICE_CLASS_ALIASES: Record<string, string> = {
   safety: 'problem',
 };
 
-// battery becomes a capability of the owning sensor, never a standalone import
+// battery entities come along as the battery of their device
 const SKIPPED_DEVICE_CLASSES = new Set(['battery']);
 
 export type EntityMapping =

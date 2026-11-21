@@ -4,7 +4,7 @@ Imports Home Assistant cameras and devices into camera.ui. Cameras that other in
 
 ## Setup
 
-Create a long-lived access token in Home Assistant (Profile > Security) and enter it together with your Home Assistant URL in the plugin settings. When camera.ui runs as the Home Assistant add-on, no configuration is needed, the plugin connects through the supervisor automatically.
+Create a long-lived access token in Home Assistant (Profile > Security) and enter it together with your Home Assistant URL in the plugin settings. When camera.ui runs as the Home Assistant app, no configuration is needed, the plugin connects through the supervisor automatically.
 
 ## What gets imported
 
