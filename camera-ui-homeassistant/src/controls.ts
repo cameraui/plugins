@@ -24,6 +24,12 @@ export type ControlKind = 'lock' | 'garage' | 'securitySystem' | 'switch' | 'lig
 
 export type CommandFn = (property: string, value: unknown) => Promise<void>;
 
+const ARM_FEATURES: [number, SecuritySystemState][] = [
+  [1, SecuritySystemState.StayArm],
+  [2, SecuritySystemState.AwayArm],
+  [4, SecuritySystemState.NightArm],
+];
+
 export interface ServiceCall {
   domain: string;
   service: string;
@@ -79,6 +85,11 @@ export class HaSecuritySystem extends SecuritySystem {
 
   writeStates(partial: Record<string, unknown>): void {
     this._writeState(partial);
+  }
+
+  offerModes(supportedFeatures: number): void {
+    const armable = ARM_FEATURES.filter(([bit]) => supportedFeatures & bit).map(([, state]) => state);
+    this.setPropertySpec(SecuritySystemProperty.TargetState, { values: [...armable, SecuritySystemState.Disarmed] });
   }
 
   override async updateValue(property: string, value: unknown): Promise<void> {
@@ -189,6 +200,7 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
         disarmed: SecuritySystemState.Disarmed,
         triggered: SecuritySystemState.AlarmTriggered,
       };
+      if (control instanceof HaSecuritySystem && state.attributes.supported_features !== undefined) control.offerModes(state.attributes.supported_features);
       const current = map[state.state];
       if (current === undefined) return;
       const target = current === SecuritySystemState.AlarmTriggered ? SecuritySystemState.Disarmed : current;
