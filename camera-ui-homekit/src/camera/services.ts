@@ -1,6 +1,7 @@
-import { BatteryCapability, BatteryProperty, ChargingState, DoorbellProperty, LightCapability, LightProperty, SirenProperty } from '@camera.ui/sdk';
+import { DoorbellProperty, LightCapability, LightProperty, SirenProperty } from '@camera.ui/sdk';
 
 import { Characteristic, Service } from '../hap.js';
+import { bindBatteryCharacteristics } from '../utils/battery.js';
 import { isBatteryInfo, isDoorbellTrigger, isLightControl, isSirenControl, Subscribed } from '../utils/utils.js';
 
 import type { BatteryInfoLike, CameraDevice, DetectionEvent, DetectionEventType, Disposable, LightControlLike, SensorLike, SirenControlLike } from '@camera.ui/sdk';
@@ -339,95 +340,12 @@ export class CameraServices extends Subscribed {
   }
 
   private addBatteryService(sensor: BatteryInfoLike): void {
-    const sensorId = sensor.id;
-    this.batterySensorId = sensorId;
-    let batteryService = this.batteryService ?? this.accessory.getService(Service.Battery);
-
-    const addChargingStateCharacteristic = (service: Service): void => {
-      if (!service.testCharacteristic(Characteristic.ChargingState)) {
-        this.cameraLogger.debug('Adding ChargingState characteristic to battery');
-        service.addCharacteristic(Characteristic.ChargingState);
-
-        service.getCharacteristic(Characteristic.ChargingState).on('change', (change) => {
-          if (change.oldValue !== change.newValue) {
-            this.cameraLogger.debug('Battery charging state changed to', change.newValue);
-          }
-        });
-
-        const charging = sensor.getValue(BatteryProperty.Charging) ?? ChargingState.NotChargeable;
-        const isCharging = charging === ChargingState.Charging;
-        const chargingState = isCharging ? Characteristic.ChargingState.CHARGING : Characteristic.ChargingState.NOT_CHARGING;
-        service.getCharacteristic(Characteristic.ChargingState).updateValue(chargingState);
-      }
-    };
-
-    if (!batteryService) {
-      const hasCharging = sensor.hasCapability(BatteryCapability.Charging);
-      this.cameraLogger.debug(`Adding battery service, hasCharging: ${hasCharging}`);
-
-      batteryService = this.accessory.addService(Service.Battery, 'Battery');
-
-      if (!batteryService.testCharacteristic(Characteristic.BatteryLevel)) {
-        batteryService.addCharacteristic(Characteristic.BatteryLevel);
-      }
-
-      batteryService.getCharacteristic(Characteristic.BatteryLevel).on('change', (change) => {
-        if (change.oldValue !== change.newValue) {
-          this.cameraLogger.debug('Battery level changed to', change.newValue);
-        }
-      });
-
-      batteryService.getCharacteristic(Characteristic.StatusLowBattery).on('change', (change) => {
-        if (change.oldValue !== change.newValue) {
-          this.cameraLogger.debug('Battery state changed to', change.newValue);
-        }
-      });
-
-      if (hasCharging) {
-        addChargingStateCharacteristic(batteryService);
-      }
-
+    this.batterySensorId = sensor.id;
+    const batteryService = this.batteryService ?? this.accessory.getService(Service.Battery) ?? this.accessory.addService(Service.Battery, 'Battery');
+    if (!this.services.includes(batteryService)) {
       this.services.push(batteryService);
     }
-
     this.batteryService = batteryService;
-
-    const level = sensor.getValue(BatteryProperty.Level) ?? 100;
-    const low = sensor.getValue(BatteryProperty.Low) ?? false;
-    const charging = sensor.hasCapability(BatteryCapability.Charging) ? (sensor.getValue(BatteryProperty.Charging) ?? ChargingState.NotChargeable) : undefined;
-    this.updateBatteryValues(batteryService, level, low, charging);
-
-    const sub = sensor.onPropertyChanged.subscribe(({ property, value }) => {
-      const currentLevel = property === BatteryProperty.Level ? value : (sensor.getValue(BatteryProperty.Level) ?? 100);
-      const currentLow = property === BatteryProperty.Low ? value : (sensor.getValue(BatteryProperty.Low) ?? false);
-      const currentCharging = sensor.hasCapability(BatteryCapability.Charging)
-        ? property === BatteryProperty.Charging
-          ? value
-          : (sensor.getValue(BatteryProperty.Charging) ?? ChargingState.NotChargeable)
-        : undefined;
-
-      this.updateBatteryValues(batteryService, currentLevel, currentLow, currentCharging);
-    });
-    this.sensorSubscriptions.set(sensorId, sub);
-
-    const capSub = sensor.onCapabilitiesChanged.subscribe((capabilities) => {
-      if (capabilities.includes(BatteryCapability.Charging)) {
-        addChargingStateCharacteristic(batteryService);
-      }
-    });
-    this.capabilitySubscriptions.set(sensorId, capSub);
-  }
-
-  private updateBatteryValues(batteryService: Service, level: number, low: boolean, charging?: ChargingState): void {
-    const lowBattery = low || level <= 10 ? Characteristic.StatusLowBattery.BATTERY_LEVEL_LOW : Characteristic.StatusLowBattery.BATTERY_LEVEL_NORMAL;
-
-    batteryService.getCharacteristic(Characteristic.BatteryLevel).updateValue(level);
-    batteryService.getCharacteristic(Characteristic.StatusLowBattery).updateValue(lowBattery);
-
-    if (charging !== undefined) {
-      const isCharging = charging === ChargingState.Charging;
-      const chargingState = isCharging ? Characteristic.ChargingState.CHARGING : Characteristic.ChargingState.NOT_CHARGING;
-      batteryService.getCharacteristic(Characteristic.ChargingState).updateValue(chargingState);
-    }
+    this.sensorSubscriptions.set(sensor.id, bindBatteryCharacteristics(batteryService, sensor, this.cameraLogger));
   }
 }

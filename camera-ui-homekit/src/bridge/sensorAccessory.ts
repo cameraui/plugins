@@ -25,9 +25,10 @@ import {
 } from '@camera.ui/sdk';
 
 import { Categories, Characteristic, Service } from '../hap.js';
-import { isLightControl } from '../utils/utils.js';
+import { bindBatteryCharacteristics } from '../utils/battery.js';
+import { isBatteryInfo, isLightControl } from '../utils/utils.js';
 
-import type { Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertySpec } from '@camera.ui/sdk';
+import type { BatteryInfoLike, Disposable, LightControlLike, LoggerService, SensorLike, SensorPropertySpec } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 
 type HAPServiceConstructor = any;
@@ -62,9 +63,11 @@ interface SensorServiceConfig {
 
 const LIGHT = 'light';
 
+const BATTERY = 'battery';
+
 const NOT_EXPORTED = 'not exported';
 
-type SensorService = SensorServiceConfig | typeof LIGHT | typeof NOT_EXPORTED;
+type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof NOT_EXPORTED;
 
 const SENSOR_SERVICES: Record<SensorType, SensorService> = {
   [SensorType.Motion]: {
@@ -336,7 +339,7 @@ const SENSOR_SERVICES: Record<SensorType, SensorService> = {
   [SensorType.Problem]: NOT_EXPORTED,
   [SensorType.Power]: NOT_EXPORTED,
   [SensorType.PTZ]: NOT_EXPORTED,
-  [SensorType.Battery]: NOT_EXPORTED,
+  [SensorType.Battery]: BATTERY,
 };
 
 export interface SensorServiceBinding {
@@ -351,7 +354,7 @@ export function isBridgeable(sensor: SensorLike): boolean {
 export function sensorCategory(sensor: SensorLike): Categories {
   const spec = serviceSpec(sensor);
   if (spec === LIGHT) return Categories.LIGHTBULB;
-  return spec === NOT_EXPORTED ? Categories.OTHER : spec.category;
+  return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
 
 export function addSensorService(
@@ -363,6 +366,9 @@ export function addSensorService(
 ): SensorServiceBinding | undefined {
   if (isLightControl(sensor)) {
     return bindLightService(accessory, sensor, name, subtype, logger);
+  }
+  if (isBatteryInfo(sensor)) {
+    return bindBatteryService(accessory, sensor, name, subtype, logger);
   }
 
   const spec = serviceSpec(sensor);
@@ -465,6 +471,18 @@ function narrowProps(char: Characteristic, base: CommandProps, spec: SensorPrope
     minStep: spec?.step ?? base.minStep ?? null,
     validValues: values?.length ? values : (base.validValues ?? null),
   });
+}
+
+function bindBatteryService(accessory: Accessory, sensor: BatteryInfoLike, name: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
+  const service = accessory.addService(Service.Battery, name, subtype);
+  const subscription = bindBatteryCharacteristics(service, sensor, logger);
+  return {
+    service,
+    dispose: () => {
+      subscription.dispose();
+      service.removeAllListeners();
+    },
+  };
 }
 
 function bindLightService(accessory: Accessory, sensor: LightControlLike, displayName: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {

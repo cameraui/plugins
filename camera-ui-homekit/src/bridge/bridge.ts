@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
-import { filterBindAddresses, followInstance } from '../utils/utils.js';
+import { filterBindAddresses, followInstance, isBatteryInfo } from '../utils/utils.js';
 import { BridgedAccessory } from './bridgedAccessory.js';
 import { isBridgeable } from './sensorAccessory.js';
 
@@ -234,8 +234,19 @@ export class SensorBridge {
       return;
     }
 
+    // a battery waits for a sensor of its device, an accessory with only a battery shows nothing in Home
+    if (isBatteryInfo(sensor)) {
+      return;
+    }
+
     const identity = this.identity(sensor);
     const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger);
+    for (const [sensorId, placedKey] of this.placements) {
+      const waiting = this.sensors.get(sensorId);
+      if (placedKey === key && waiting && waiting !== sensor) {
+        entry.set(waiting);
+      }
+    }
     this.accessories.set(key, entry);
     this.bridge?.addBridgedAccessory(entry.accessory, !this.published);
     this.logger.debug(`Added bridged accessory: ${entry.accessory.displayName}`);
@@ -250,7 +261,7 @@ export class SensorBridge {
     }
 
     entry.delete(sensorId);
-    if (entry.size) {
+    if (entry.size && !entry.batteryOnly) {
       return;
     }
 

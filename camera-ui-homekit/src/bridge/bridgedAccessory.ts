@@ -1,5 +1,5 @@
 import { Accessory, AccessoryEventTypes, Characteristic, Service } from '../hap.js';
-import { generateValidAccessoryName } from '../utils/utils.js';
+import { generateValidAccessoryName, isBatteryInfo } from '../utils/utils.js';
 import { addSensorService, sensorCategory } from './sensorAccessory.js';
 
 import type { LoggerService, SensorDevice, SensorLike } from '@camera.ui/sdk';
@@ -24,6 +24,10 @@ export class BridgedAccessory {
 
   public get size(): number {
     return this.members.size;
+  }
+
+  public get batteryOnly(): boolean {
+    return [...this.members.values()].every((sensor) => isBatteryInfo(sensor));
   }
 
   public set(sensor: SensorLike): void {
@@ -52,7 +56,7 @@ export class BridgedAccessory {
     }
 
     const members = [...this.members.values()].sort((a, b) => Number(b.id === this.anchorId) - Number(a.id === this.anchorId));
-    const main = members.find((sensor) => sensor.primary) ?? members[0];
+    const main = members.find((sensor) => sensor.primary) ?? members.find((sensor) => !isBatteryInfo(sensor)) ?? members[0];
     const device = main.deviceInfo;
     const name = accessoryName(main);
 
@@ -60,6 +64,7 @@ export class BridgedAccessory {
     this.accessory.category = sensorCategory(main);
     this.applyInformation(name, main, device);
 
+    let mainService: Service | undefined;
     this.bindings = members.flatMap((sensor) => {
       const serviceName = device ? generateValidAccessoryName(sensor.primary ? device.name : (sensor.shortName ?? sensor.displayName)) : name;
       const binding = addSensorService(this.accessory, sensor, serviceName, sensor.id === this.anchorId ? undefined : sensor.id, this.logger);
@@ -73,9 +78,15 @@ export class BridgedAccessory {
       }
       if (device && sensor === main) {
         binding.service.setPrimaryService();
+        mainService = binding.service;
       }
       return [binding];
     });
+
+    const battery = this.bindings.find((binding) => binding.service.UUID === Service.Battery.UUID);
+    if (mainService && battery) {
+      mainService.addLinkedService(battery.service);
+    }
   }
 
   private applyInformation(name: string, main: SensorLike, device: SensorDevice | undefined): void {

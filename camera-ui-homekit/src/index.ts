@@ -1,6 +1,6 @@
 import './crypto.js';
 
-import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
+import { API_EVENT, BasePlugin, Disposable } from '@camera.ui/sdk';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { HAPStorage } from './hap.js';
@@ -12,7 +12,7 @@ import { PluginHapStorage } from './utils/hap-storage.js';
 import * as mac from './utils/mac.js';
 import { isBatteryInfo, isDoorbellTrigger, isLightControl, isMotionSensor, isSirenControl } from './utils/utils.js';
 
-import type { CameraDevice, DeviceStorage, Disposable, JsonSchema, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
+import type { CameraDevice, DeviceStorage, JsonSchema, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
 import type { Accessory, MacAddress, MDNSAdvertiser } from './hap.js';
 import type { PluginStorageValues } from './types.js';
 
@@ -25,7 +25,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   private sensorBridge = new SensorBridge(this);
   private consumedSensors = new Map<string, SensorLike>();
   private sensorRoutes = new Map<string, { target: 'bridge' | 'cameras'; cameraIds: string[] }>();
-  private assignmentSubscriptions = new Map<string, Disposable>();
+  private routeSubscriptions = new Map<string, Disposable>();
   private instanceIdLookup?: Promise<string | undefined>;
 
   constructor(logger: LoggerService, api: PluginAPI, storage: DeviceStorage<PluginStorageValues>) {
@@ -172,8 +172,8 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   }
 
   public async onSensorReleased(sensorId: string): Promise<void> {
-    this.assignmentSubscriptions.get(sensorId)?.dispose();
-    this.assignmentSubscriptions.delete(sensorId);
+    this.routeSubscriptions.get(sensorId)?.dispose();
+    this.routeSubscriptions.delete(sensorId);
     this.consumedSensors.delete(sensorId);
     await this.unrouteSensor(sensorId);
   }
@@ -183,10 +183,10 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   }
 
   private async stop(): Promise<void> {
-    for (const sub of this.assignmentSubscriptions.values()) {
+    for (const sub of this.routeSubscriptions.values()) {
       sub.dispose();
     }
-    this.assignmentSubscriptions.clear();
+    this.routeSubscriptions.clear();
 
     await Promise.all([this.sensorBridge.teardown(), ...Array.from(this.accessories.values()).map((accessory) => accessory.teardown())]);
   }
@@ -223,12 +223,23 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     }
 
     this.consumedSensors.set(sensor.id, sensor);
-    this.assignmentSubscriptions.set(
-      sensor.id,
+    const subscriptions = [
       sensor.onAssignmentChanged.subscribe(() => {
         this.routeSensor(sensor);
       }),
-    );
+    ];
+    // a battery moves to the accessory of the device it joins
+    const deviceSubscription = isBatteryInfo(sensor)
+      ? sensor.onDeviceInfoChanged?.subscribe(() => {
+          if ((this.sensorRoutes.get(sensor.id)?.target === 'cameras') !== isCameraBattery(sensor)) {
+            this.routeSensor(sensor);
+          }
+        })
+      : undefined;
+    if (deviceSubscription) {
+      subscriptions.push(deviceSubscription);
+    }
+    this.routeSubscriptions.set(sensor.id, new Disposable(() => subscriptions.forEach((subscription) => subscription.dispose())));
 
     await this.routeSensor(sensor);
   }
@@ -238,7 +249,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
 
     const cameraHardware = (isLightControl(sensor) || isSirenControl(sensor)) && sensor.assignmentLocked;
 
-    if (isBatteryInfo(sensor) || cameraHardware || (isDoorbellTrigger(sensor) && sensor.assignedCameraIds.length)) {
+    if (isCameraBattery(sensor) || cameraHardware || (isDoorbellTrigger(sensor) && sensor.assignedCameraIds.length)) {
       const cameraIds = [...sensor.assignedCameraIds];
       for (const cameraId of cameraIds) {
         this.accessories.get(cameraId)?.attachSensor(sensor);
@@ -284,4 +295,8 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       }
     }
   }
+}
+
+function isCameraBattery(sensor: SensorLike): boolean {
+  return isBatteryInfo(sensor) && (sensor.assignmentLocked || !sensor.deviceInfo);
 }
