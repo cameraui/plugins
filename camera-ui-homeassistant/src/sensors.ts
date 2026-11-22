@@ -57,6 +57,9 @@ const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   garage: SensorType.Garage,
   cover: SensorType.Cover,
   thermostat: SensorType.Thermostat,
+  fan: SensorType.Fan,
+  valve: SensorType.Valve,
+  scene: SensorType.Scene,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
   outlet: SensorType.Outlet,
@@ -149,7 +152,9 @@ function buildImportedSensor({ type, name, nativeId }: ImportSpec, commandFor: (
 
 export function entityUnavailable(imported: ImportedSensor, state: HaState): boolean {
   if (state.state === 'unavailable') return true;
-  return state.state === 'unknown' && imported.kind !== 'doorbell' && imported.kind !== 'button';
+  // an event's or scene's state is the time it last fired, unknown before the first time
+  const timestamped = imported.kind === 'doorbell' || imported.kind === 'button' || (imported.kind === 'control' && imported.controlKind === 'scene');
+  return state.state === 'unknown' && !timestamped;
 }
 
 export function applyEntityState(imported: ImportedSensor, state: HaState, live: boolean, detection: Detection | undefined): void {
@@ -175,7 +180,7 @@ export function applyEntityState(imported: ImportedSensor, state: HaState, live:
   if (state.state === 'unavailable' || state.state === 'unknown') return;
 
   if (imported.kind === 'control') {
-    applyControlState(imported.controlKind, imported.sensor, state);
+    applyControlState(imported.controlKind, imported.sensor, state, live);
     return;
   }
 

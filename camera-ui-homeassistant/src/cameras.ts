@@ -213,7 +213,7 @@ export class HaCamera {
         case 'light':
         case 'siren': {
           const control = this.controls.get(entity.kind)?.control;
-          if (control) applyControlState(entity.kind, control, state);
+          if (control) applyControlState(entity.kind, control, state, live);
           return;
         }
         case 'battery':

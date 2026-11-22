@@ -4,6 +4,10 @@ import {
   CoverKind,
   CoverProperty,
   CoverState,
+  FanCapability,
+  FanControl,
+  FanDirection,
+  FanProperty,
   GarageControl,
   GarageProperty,
   GarageState,
@@ -16,6 +20,8 @@ import {
   LockState,
   OutletControl,
   OutletProperty,
+  SceneControl,
+  SceneProperty,
   SecuritySystem,
   SecuritySystemProperty,
   SecuritySystemState,
@@ -30,6 +36,11 @@ import {
   ThermostatControl,
   ThermostatMode,
   ThermostatProperty,
+  ValveCapability,
+  ValveControl,
+  ValveKind,
+  ValveProperty,
+  ValveState,
 } from '@camera.ui/sdk';
 
 import { fromStoredUnit, inStoredUnit } from './mapping.js';
@@ -38,7 +49,7 @@ import { importOptions } from './types.js';
 import type { LightColor } from '@camera.ui/sdk';
 import type { HaState, HaStateAttributes } from './types.js';
 
-export type ControlKind = 'lock' | 'garage' | 'cover' | 'thermostat' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
+export type ControlKind = 'lock' | 'garage' | 'cover' | 'thermostat' | 'fan' | 'valve' | 'scene' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
 
 export type CommandFn = (property: string, value: unknown) => Promise<void>;
 
@@ -50,7 +61,7 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
 
-// CoverEntityFeature and ClimateEntityFeature bits of Home Assistant
+// the EntityFeature bits of Home Assistant's cover, climate, fan and valve
 const COVER_FEATURES: [number, CoverCapability][] = [
   [4, CoverCapability.Position],
   [8, CoverCapability.Stop],
@@ -59,15 +70,32 @@ const COVER_FEATURES: [number, CoverCapability][] = [
 
 const CLIMATE_FEATURES: [number, ThermostatCapability][] = [
   [2, ThermostatCapability.Range],
+  [4, ThermostatCapability.TargetHumidity],
   [8, ThermostatCapability.FanMode],
   [16, ThermostatCapability.Preset],
 ];
+
+const FAN_FEATURES: [number, FanCapability][] = [
+  [1, FanCapability.Speed],
+  [2, FanCapability.Oscillation],
+  [4, FanCapability.Direction],
+  [8, FanCapability.Preset],
+];
+
+const VALVE_FEATURES: [number, ValveCapability][] = [[4, ValveCapability.Position]];
 
 const HA_COVER_STATES: Record<string, CoverState> = {
   open: CoverState.Open,
   opening: CoverState.Opening,
   closing: CoverState.Closing,
   closed: CoverState.Closed,
+};
+
+const HA_VALVE_STATES: Record<string, ValveState> = {
+  open: ValveState.Open,
+  opening: ValveState.Opening,
+  closing: ValveState.Closing,
+  closed: ValveState.Closed,
 };
 
 const CLIMATE_TEMPERATURES: [attribute: string, property: ThermostatProperty][] = [
@@ -141,7 +169,7 @@ export class HaCoverControl extends CoverControl {
   }
 
   offerFeatures({ supported_features: features = 0, device_class: deviceClass }: HaStateAttributes): void {
-    const capabilities = COVER_FEATURES.filter(([bit]) => features & bit).map(([, capability]) => capability);
+    const capabilities = supported(features, COVER_FEATURES);
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
     const kind = Object.values(CoverKind).find((value) => value === deviceClass);
     if (kind && kind !== this.getValue(CoverProperty.Kind)) this.setKind(kind);
@@ -181,6 +209,7 @@ export class HaThermostatControl extends ThermostatControl {
       if (typeof value === 'number') partial[property] = this.inCelsius(value);
     }
     if (typeof attributes.current_humidity === 'number') partial[ThermostatProperty.CurrentHumidity] = attributes.current_humidity;
+    if (typeof attributes.humidity === 'number') partial[ThermostatProperty.TargetHumidity] = attributes.humidity;
     if (typeof attributes.preset_mode === 'string') partial[ThermostatProperty.Preset] = attributes.preset_mode;
     if (typeof attributes.fan_mode === 'string') partial[ThermostatProperty.FanMode] = attributes.fan_mode;
     this.writeStates(partial);
@@ -194,7 +223,7 @@ export class HaThermostatControl extends ThermostatControl {
   private offerFeatures(attributes: HaStateAttributes): void {
     const { supported_features: features = 0, hvac_modes: modes, min_temp: min, max_temp: max, target_temp_step: step } = attributes;
     const capabilities = [
-      ...CLIMATE_FEATURES.filter(([bit]) => features & bit).map(([, capability]) => capability),
+      ...supported(features, CLIMATE_FEATURES),
       ...(attributes.hvac_action != null ? [ThermostatCapability.Action] : []),
       ...(attributes.current_humidity != null ? [ThermostatCapability.Humidity] : []),
     ];
@@ -212,6 +241,11 @@ export class HaThermostatControl extends ThermostatControl {
       this.setPropertySpec(ThermostatProperty.TargetTemperature, range);
       this.setPropertySpec(ThermostatProperty.TargetTemperatureLow, range);
       this.setPropertySpec(ThermostatProperty.TargetTemperatureHigh, range);
+    }
+    const { min_humidity: minHumidity, max_humidity: maxHumidity, target_humidity_step: humidityStep } = attributes;
+    if (typeof minHumidity === 'number' && typeof maxHumidity === 'number') {
+      const humidity = typeof humidityStep === 'number' ? { step: humidityStep } : {};
+      this.setPropertySpec(ThermostatProperty.TargetHumidity, { min: minHumidity, max: maxHumidity, ...humidity });
     }
     this.setPropertySpec(ThermostatProperty.Preset, choices(attributes.preset_modes));
     this.setPropertySpec(ThermostatProperty.FanMode, choices(attributes.fan_modes));
@@ -237,6 +271,87 @@ export class HaThermostatControl extends ThermostatControl {
   }
 }
 
+export class HaFanControl extends FanControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  offerFeatures({ supported_features: features = 0, percentage_step: step, preset_modes: presets }: HaStateAttributes): void {
+    const capabilities = supported(features, FAN_FEATURES);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    // rounded down, a step above 100 / speeds would skip a speed
+    if (typeof step === 'number') this.setPropertySpec(FanProperty.Speed, { step: Math.floor(step) });
+    this.setPropertySpec(FanProperty.Preset, choices(presets));
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
+    await this.command(property, value);
+  }
+}
+
+export class HaValveControl extends ValveControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  offerFeatures({ supported_features: features = 0, device_class: deviceClass }: HaStateAttributes): void {
+    const capabilities = supported(features, VALVE_FEATURES);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    const kind = Object.values(ValveKind).find((value) => value === deviceClass);
+    if (kind && kind !== this.getValue(ValveProperty.Kind)) this.setKind(kind);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
+    await this.command(property, value);
+  }
+}
+
+export class HaSceneControl extends SceneControl {
+  private lastState?: string;
+
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state }: HaState, live: boolean): void {
+    // a scene's state is the time it last ran, a script is on while it runs
+    const ran = live && state !== this.lastState && state !== 'off';
+    this.lastState = state;
+    if (ran) this.activate();
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    await super.updateValue(property, value);
+    await this.command(property, value);
+  }
+}
+
 export class HaSecuritySystem extends SecuritySystem {
   constructor(
     name: string,
@@ -251,7 +366,7 @@ export class HaSecuritySystem extends SecuritySystem {
   }
 
   offerModes(supportedFeatures: number): void {
-    const armable = ARM_FEATURES.filter(([bit]) => supportedFeatures & bit).map(([, state]) => state);
+    const armable = supported(supportedFeatures, ARM_FEATURES);
     this.setPropertySpec(SecuritySystemProperty.TargetState, { values: [...armable, SecuritySystemState.Disarmed] });
   }
 
@@ -355,7 +470,18 @@ export class HaSirenControl extends SirenControl {
 }
 
 export type HaControl =
-  HaLockControl | HaGarageControl | HaCoverControl | HaThermostatControl | HaSecuritySystem | HaSwitchControl | HaOutletControl | HaLightControl | HaSirenControl;
+  | HaLockControl
+  | HaGarageControl
+  | HaCoverControl
+  | HaThermostatControl
+  | HaFanControl
+  | HaValveControl
+  | HaSceneControl
+  | HaSecuritySystem
+  | HaSwitchControl
+  | HaOutletControl
+  | HaLightControl
+  | HaSirenControl;
 
 export function controlKindForEntity(state: HaState): ControlKind | undefined {
   const domain = state.entity_id.split('.')[0];
@@ -365,6 +491,9 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'cover' && ['garage', 'garage_door', 'gate'].includes(deviceClass)) return 'garage';
   if (domain === 'cover') return 'cover';
   if (domain === 'climate') return 'thermostat';
+  if (domain === 'fan') return 'fan';
+  if (domain === 'valve') return 'valve';
+  if (domain === 'scene' || domain === 'script') return 'scene';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -373,12 +502,16 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   return undefined;
 }
 
-export function applyControlState(kind: ControlKind, control: HaControl, state: HaState): void {
+export function applyControlState(kind: ControlKind, control: HaControl, state: HaState, live: boolean): void {
   switch (kind) {
     case 'lock': {
-      const locked = state.state === 'locked' || state.state === 'locking';
-      const current = state.state === 'jammed' ? LockState.Unknown : locked ? LockState.Secured : LockState.Unsecured;
-      control.writeStates({ [LockProperty.CurrentState]: current, [LockProperty.TargetState]: current === LockState.Unknown ? LockState.Unsecured : current });
+      // a jammed lock keeps the target it was stuck on the way to
+      if (state.state === 'jammed') {
+        control.writeStates({ [LockProperty.CurrentState]: LockState.Jammed });
+        break;
+      }
+      const current = state.state === 'locked' || state.state === 'locking' ? LockState.Secured : LockState.Unsecured;
+      control.writeStates({ [LockProperty.CurrentState]: current, [LockProperty.TargetState]: current });
       break;
     }
     case 'garage': {
@@ -401,6 +534,20 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
     }
     case 'thermostat': {
       if (control instanceof HaThermostatControl) control.apply(state);
+      break;
+    }
+    case 'fan': {
+      if (control instanceof HaFanControl) control.offerFeatures(state.attributes);
+      control.writeStates(fanState(state));
+      break;
+    }
+    case 'valve': {
+      if (control instanceof HaValveControl) control.offerFeatures(state.attributes);
+      control.writeStates(valveState(state));
+      break;
+    }
+    case 'scene': {
+      if (control instanceof HaSceneControl) control.apply(state, live);
       break;
     }
     case 'securitySystem': {
@@ -451,6 +598,15 @@ const THERMOSTAT_LOW: string = ThermostatProperty.TargetTemperatureLow;
 const THERMOSTAT_HIGH: string = ThermostatProperty.TargetTemperatureHigh;
 const THERMOSTAT_PRESET: string = ThermostatProperty.Preset;
 const THERMOSTAT_FAN_MODE: string = ThermostatProperty.FanMode;
+const THERMOSTAT_HUMIDITY: string = ThermostatProperty.TargetHumidity;
+const FAN_ON: string = FanProperty.On;
+const FAN_SPEED: string = FanProperty.Speed;
+const FAN_DIRECTION: string = FanProperty.Direction;
+const FAN_OSCILLATING: string = FanProperty.Oscillating;
+const FAN_PRESET: string = FanProperty.Preset;
+const VALVE_TARGET: string = ValveProperty.TargetState;
+const VALVE_POSITION: string = ValveProperty.TargetPosition;
+const SCENE_ACTIVE: string = SceneProperty.Active;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -485,8 +641,23 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       }
       if (property === THERMOSTAT_PRESET) return { domain: 'climate', service: 'set_preset_mode', data: { ...data, preset_mode: value } };
       if (property === THERMOSTAT_FAN_MODE) return { domain: 'climate', service: 'set_fan_mode', data: { ...data, fan_mode: value } };
+      if (property === THERMOSTAT_HUMIDITY) return { domain: 'climate', service: 'set_humidity', data: { ...data, humidity: value } };
       return undefined;
     }
+    case 'fan':
+      if (property === FAN_ON) return { domain: 'fan', service: value ? 'turn_on' : 'turn_off', data };
+      if (property === FAN_SPEED) return { domain: 'fan', service: 'set_percentage', data: { ...data, percentage: value } };
+      if (property === FAN_DIRECTION) return { domain: 'fan', service: 'set_direction', data: { ...data, direction: value } };
+      if (property === FAN_OSCILLATING) return { domain: 'fan', service: 'oscillate', data: { ...data, oscillating: value } };
+      if (property === FAN_PRESET) return { domain: 'fan', service: 'set_preset_mode', data: { ...data, preset_mode: value } };
+      return undefined;
+    case 'valve':
+      if (property === VALVE_TARGET) return { domain: 'valve', service: value === ValveState.Open ? 'open_valve' : 'close_valve', data };
+      if (property === VALVE_POSITION) return { domain: 'valve', service: 'set_valve_position', data: { ...data, position: value } };
+      return undefined;
+    case 'scene':
+      if (property !== SCENE_ACTIVE || !value) return undefined;
+      return { domain: entityId.split('.')[0], service: 'turn_on', data };
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
       const services: Record<number, string> = {
@@ -536,6 +707,12 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaCoverControl(name, nativeId, command);
     case 'thermostat':
       return new HaThermostatControl(name, nativeId, command);
+    case 'fan':
+      return new HaFanControl(name, nativeId, command);
+    case 'valve':
+      return new HaValveControl(name, nativeId, command);
+    case 'scene':
+      return new HaSceneControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -578,6 +755,37 @@ function coverState({ state, attributes }: HaState): Record<string, unknown> {
     partial[CoverProperty.TargetTilt] = tilt;
   }
   return partial;
+}
+
+function fanState({ state, attributes }: HaState): Record<string, unknown> {
+  const { percentage, oscillating, preset_mode: preset } = attributes;
+  const partial: Record<string, unknown> = { [FanProperty.On]: state === 'on' };
+  // an off fan reports 0 %, the slider keeps the last speed
+  if (typeof percentage === 'number' && percentage > 0) partial[FanProperty.Speed] = percentage;
+  const direction = Object.values(FanDirection).find((value) => value === attributes.direction);
+  if (direction) partial[FanProperty.Direction] = direction;
+  if (typeof oscillating === 'boolean') partial[FanProperty.Oscillating] = oscillating;
+  if (typeof preset === 'string') partial[FanProperty.Preset] = preset;
+  return partial;
+}
+
+function valveState({ state, attributes }: HaState): Record<string, unknown> {
+  const current = HA_VALVE_STATES[state] ?? ValveState.Closed;
+  const moving = current === ValveState.Opening || current === ValveState.Closing;
+  const partial: Record<string, unknown> = {
+    [ValveProperty.CurrentState]: current,
+    [ValveProperty.TargetState]: current === ValveState.Open || current === ValveState.Opening ? ValveState.Open : ValveState.Closed,
+  };
+  const position = attributes.current_position;
+  if (typeof position === 'number') {
+    partial[ValveProperty.CurrentPosition] = position;
+    if (!moving) partial[ValveProperty.TargetPosition] = position;
+  }
+  return partial;
+}
+
+function supported<T>(features: number, table: [number, T][]): T[] {
+  return table.filter(([bit]) => features & bit).map(([, value]) => value);
 }
 
 function isThermostatMode(value: unknown): value is ThermostatMode {
