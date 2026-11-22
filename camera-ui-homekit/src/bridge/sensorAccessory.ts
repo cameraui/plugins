@@ -1,6 +1,9 @@
 import {
   AccessProperty,
   AccessResult,
+  AirPurifierCapability,
+  AirPurifierProperty,
+  AirPurifierState,
   AirQualityCapability,
   AirQualityLevel,
   AirQualityProperty,
@@ -44,6 +47,7 @@ import {
   SecuritySystemProperty,
   SecuritySystemState,
   SensorType,
+  sensorMeta,
   SirenProperty,
   SmokeProperty,
   SwitchProperty,
@@ -58,13 +62,26 @@ import {
   ValveProperty,
   ValveState,
   VibrationProperty,
+  WaterHeaterMode,
+  WaterHeaterProperty,
 } from '@camera.ui/sdk';
 
 import { Categories, Characteristic, ColorUtils, Perms, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isHumidifierControl, isLightControl, isThermostatControl, isValveControl } from '../utils/utils.js';
+import {
+  generateValidAccessoryName,
+  isAirPurifierControl,
+  isBatteryInfo,
+  isCoverControl,
+  isHumidifierControl,
+  isLightControl,
+  isThermostatControl,
+  isValveControl,
+  isWaterHeaterControl,
+} from '../utils/utils.js';
 
 import type {
+  AirPurifierControlLike,
   BatteryInfoLike,
   CoverControlLike,
   Disposable,
@@ -77,6 +94,7 @@ import type {
   SensorPropertySpec,
   ThermostatControlLike,
   ValveControlLike,
+  WaterHeaterControlLike,
 } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 import type { HomeKitSensorType } from './sensorTypes.js';
@@ -120,6 +138,8 @@ const COVER = 'cover';
 const THERMOSTAT = 'thermostat';
 const VALVE = 'valve';
 const HUMIDIFIER = 'humidifier';
+const AIR_PURIFIER = 'air purifier';
+const WATER_HEATER = 'water heater';
 
 // HomeKit takes color temperatures from 140 to 500 mired
 const MIRED_MIN = 140;
@@ -132,7 +152,17 @@ const COLOR_WRITE_WINDOW = 50;
 const VALVE_DURATION_MAX = 3600;
 
 type SensorService =
-  SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof VALVE | typeof HUMIDIFIER | typeof NOT_EXPORTED;
+  | SensorServiceConfig
+  | typeof LIGHT
+  | typeof BATTERY
+  | typeof DISPLAY
+  | typeof COVER
+  | typeof THERMOSTAT
+  | typeof VALVE
+  | typeof HUMIDIFIER
+  | typeof AIR_PURIFIER
+  | typeof WATER_HEATER
+  | typeof NOT_EXPORTED;
 
 interface Range {
   minValue: number;
@@ -212,6 +242,12 @@ const HUMIDIFIER_ACTIONS: Partial<Record<HumidifierAction, number>> = {
   [HumidifierAction.Idle]: Characteristic.CurrentHumidifierDehumidifierState.IDLE,
   [HumidifierAction.Humidifying]: Characteristic.CurrentHumidifierDehumidifierState.HUMIDIFYING,
   [HumidifierAction.Drying]: Characteristic.CurrentHumidifierDehumidifierState.DEHUMIDIFYING,
+};
+
+const PURIFIER_STATES: Partial<Record<AirPurifierState, number>> = {
+  [AirPurifierState.Inactive]: Characteristic.CurrentAirPurifierState.INACTIVE,
+  [AirPurifierState.Idle]: Characteristic.CurrentAirPurifierState.IDLE,
+  [AirPurifierState.Purifying]: Characteristic.CurrentAirPurifierState.PURIFYING_AIR,
 };
 
 const LOCK_STATES: Partial<Record<LockState, number>> = {
@@ -633,8 +669,12 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Thermostat]: THERMOSTAT,
   [SensorType.Valve]: VALVE,
   [SensorType.Humidifier]: HUMIDIFIER,
+  [SensorType.AirPurifier]: AIR_PURIFIER,
+  [SensorType.WaterHeater]: WATER_HEATER,
   [SensorType.Battery]: BATTERY,
 };
+
+const lastModes = new Map<string, WaterHeaterMode>();
 
 export interface SensorServiceBinding {
   services: Service[];
@@ -655,6 +695,8 @@ export function sensorCategory(sensor: SensorLike): Categories {
   if (isValveControl(sensor)) return isIrrigation(sensor) ? Categories.SPRINKLER : Categories.FAUCET;
   if (spec === THERMOSTAT) return Categories.THERMOSTAT;
   if (isHumidifierControl(sensor)) return humidifierKind(sensor).category;
+  if (spec === AIR_PURIFIER) return Categories.AIR_PURIFIER;
+  if (spec === WATER_HEATER) return Categories.AIR_HEATER;
   return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
 
@@ -684,6 +726,12 @@ export function addSensorServices(
   }
   if (isHumidifierControl(sensor)) {
     return bindHumidifierService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isAirPurifierControl(sensor)) {
+    return bindAirPurifierService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isWaterHeaterControl(sensor)) {
+    return bindWaterHeaterService(accessory, sensor, name, subtype, logger, unitSystem);
   }
 
   const spec = serviceSpec(sensor);
@@ -1276,7 +1324,7 @@ function bindThermostatService(
     const homeModes = Object.values(specs[ThermostatProperty.Mode]?.values ?? {}).flatMap((mode) => HOMEKIT_MODES[mode as ThermostatMode] ?? []);
     targetMode.setProps({ validValues: homeModes.length ? [...new Set(homeModes)].sort((a, b) => a - b) : (targetModeBase.validValues ?? null) });
     for (const [characteristic, property] of targets()) {
-      narrowRange(service.getCharacteristic(characteristic), specs[property], sensor.getValue(property));
+      narrowRange(service.getCharacteristic(characteristic), propertySpec(sensor.type, specs, property), sensor.getValue(property));
     }
   };
 
@@ -1305,13 +1353,7 @@ function bindThermostatService(
     });
 
   bindTarget(TEMPERATURE_TARGETS[0]);
-
-  // Home cannot change the unit, it follows the camera.ui setting
-  service
-    .getCharacteristic(Characteristic.TemperatureDisplayUnits)
-    .setProps({ perms: [Perms.NOTIFY, Perms.PAIRED_READ] })
-    .updateValue(displayUnits(unitSystem));
-
+  bindDisplayUnits(service, unitSystem);
   offer(sensor.capabilities);
 
   const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onCapabilitiesChanged.subscribe(offer), sensor.onPropertySpecsChanged.subscribe(narrow)];
@@ -1331,6 +1373,14 @@ function thermostatMode(homeMode: number, spec: SensorPropertySpec | undefined):
   if (homeMode === Characteristic.TargetHeatingCoolingState.OFF) return ThermostatMode.Off;
   const offered = Object.values(spec?.values ?? {});
   return offered.includes(ThermostatMode.HeatCool) || !offered.includes(ThermostatMode.Auto) ? ThermostatMode.HeatCool : ThermostatMode.Auto;
+}
+
+function bindDisplayUnits(service: Service, unitSystem: UnitSystem): void {
+  // Home cannot change the unit, it follows the camera.ui setting
+  service
+    .getCharacteristic(Characteristic.TemperatureDisplayUnits)
+    .setProps({ perms: [Perms.NOTIFY, Perms.PAIRED_READ] })
+    .updateValue(displayUnits(unitSystem));
 }
 
 function isValveOpen(sensor: ValveControlLike): boolean {
@@ -1505,6 +1555,223 @@ function bindHumidifierService(
     sensor.onCapabilitiesChanged.subscribe(show),
     sensor.onPropertySpecsChanged.subscribe(narrow),
   ];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
+}
+
+function bindAirPurifierService(
+  accessory: Accessory,
+  sensor: AirPurifierControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+): SensorServiceBinding {
+  const service = accessory.addService(Service.AirPurifier, name, subtype);
+  const active = service.getCharacteristic(Characteristic.Active);
+  const currentState = service.getCharacteristic(Characteristic.CurrentAirPurifierState);
+  const targetState = service.getCharacteristic(Characteristic.TargetAirPurifierState);
+  const offered = (capability: AirPurifierCapability) => sensor.hasCapability(capability);
+  const filter = offered(AirPurifierCapability.Filter)
+    ? accessory.addService(Service.FilterMaintenance, generateValidAccessoryName(`${name} Filter`), `${subtype ?? sensor.id}:filter`)
+    : undefined;
+  const services = filter ? [service, filter] : [service];
+  if (filter) service.addLinkedService(filter);
+
+  const show = (): void => {
+    const on = sensor.getValue(AirPurifierProperty.On) ?? false;
+    const state = offered(AirPurifierCapability.State) ? sensor.getValue(AirPurifierProperty.State) : undefined;
+    const auto = offered(AirPurifierCapability.Auto) && sensor.getValue(AirPurifierProperty.Auto);
+    active.updateValue(on ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    currentState.updateValue(
+      (state && PURIFIER_STATES[state]) ?? (on ? Characteristic.CurrentAirPurifierState.PURIFYING_AIR : Characteristic.CurrentAirPurifierState.INACTIVE),
+    );
+    targetState.updateValue(auto ? Characteristic.TargetAirPurifierState.AUTO : Characteristic.TargetAirPurifierState.MANUAL);
+
+    if (service.testCharacteristic(Characteristic.RotationSpeed)) {
+      const speed = service.getCharacteristic(Characteristic.RotationSpeed);
+      speed.updateValue(clampToProps(speed, sensor.getValue(AirPurifierProperty.Speed) ?? 100));
+    }
+    if (service.testCharacteristic(Characteristic.LockPhysicalControls)) {
+      service
+        .getCharacteristic(Characteristic.LockPhysicalControls)
+        .updateValue(
+          sensor.getValue(AirPurifierProperty.ChildLock)
+            ? Characteristic.LockPhysicalControls.CONTROL_LOCK_ENABLED
+            : Characteristic.LockPhysicalControls.CONTROL_LOCK_DISABLED,
+        );
+    }
+
+    if (!filter) return;
+    filter
+      .getCharacteristic(Characteristic.FilterChangeIndication)
+      .updateValue(
+        sensor.getValue(AirPurifierProperty.FilterChange) ? Characteristic.FilterChangeIndication.CHANGE_FILTER : Characteristic.FilterChangeIndication.FILTER_OK,
+      );
+    // a filter that only reports a change gets no life level
+    const life = sensor.getValue(AirPurifierProperty.FilterLife);
+    if (typeof life === 'number') {
+      const level = filter.getCharacteristic(Characteristic.FilterLifeLevel);
+      level.updateValue(clampToProps(level, life));
+    }
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    if (!service.testCharacteristic(Characteristic.RotationSpeed)) return;
+    narrowRange(service.getCharacteristic(Characteristic.RotationSpeed), specs[AirPurifierProperty.Speed], sensor.getValue(AirPurifierProperty.Speed));
+  };
+
+  const offer = (capabilities: readonly string[]): void => {
+    const auto = capabilities.includes(AirPurifierCapability.Auto);
+    // setProps clamps a value outside the new values with a warning, so the value moves first
+    if (!auto) targetState.updateValue(Characteristic.TargetAirPurifierState.MANUAL);
+    targetState.setProps({
+      validValues: auto ? [Characteristic.TargetAirPurifierState.MANUAL, Characteristic.TargetAirPurifierState.AUTO] : [Characteristic.TargetAirPurifierState.MANUAL],
+    });
+    if (capabilities.includes(AirPurifierCapability.Speed) && !service.testCharacteristic(Characteristic.RotationSpeed)) {
+      service.addCharacteristic(Characteristic.RotationSpeed).onSet(async (speed: CharacteristicValue) => {
+        await sensor.updateValue(AirPurifierProperty.Speed, speed);
+      });
+    }
+    if (capabilities.includes(AirPurifierCapability.ChildLock) && !service.testCharacteristic(Characteristic.LockPhysicalControls)) {
+      service.addCharacteristic(Characteristic.LockPhysicalControls).onSet(async (lock: CharacteristicValue) => {
+        await sensor.updateValue(AirPurifierProperty.ChildLock, lock === Characteristic.LockPhysicalControls.CONTROL_LOCK_ENABLED);
+      });
+    }
+    narrow(sensor.propertySpecs);
+    show();
+  };
+
+  active
+    .onSet(async (value: CharacteristicValue) => {
+      await sensor.updateValue(AirPurifierProperty.On, value === Characteristic.Active.ACTIVE);
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`air purifier ${name} changed to`, change.newValue);
+      }
+    });
+
+  targetState.onSet(async (value: CharacteristicValue) => {
+    if (offered(AirPurifierCapability.Auto)) await sensor.updateValue(AirPurifierProperty.Auto, value === Characteristic.TargetAirPurifierState.AUTO);
+  });
+
+  offer(sensor.capabilities);
+
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(show),
+    sensor.onCapabilitiesChanged.subscribe((capabilities) => {
+      // the filter is a service of its own, the accessory builds its services again
+      if (capabilities.includes(AirPurifierCapability.Filter) !== Boolean(filter)) {
+        relayout();
+        return;
+      }
+      offer(capabilities);
+    }),
+    sensor.onPropertySpecsChanged.subscribe(narrow),
+  ];
+
+  return {
+    services,
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      services.forEach((item) => item.removeAllListeners());
+    },
+  };
+}
+
+function propertySpec(type: string, specs: Readonly<Record<string, SensorPropertySpec>>, property: string): SensorPropertySpec | undefined {
+  // the host sends only the specs a device narrows
+  return specs[property] ?? sensorMeta(type)?.properties[property];
+}
+
+function waterHeaterModes(specs: Readonly<Record<string, SensorPropertySpec>>): WaterHeaterMode[] {
+  return Object.values(propertySpec(SensorType.WaterHeater, specs, WaterHeaterProperty.Mode)?.values ?? {}) as WaterHeaterMode[];
+}
+
+function offersOff(specs: Readonly<Record<string, SensorPropertySpec>>): boolean {
+  return waterHeaterModes(specs).includes(WaterHeaterMode.Off);
+}
+
+function resumeMode(sensor: WaterHeaterControlLike): WaterHeaterMode | undefined {
+  const offered = waterHeaterModes(sensor.propertySpecs);
+  const last = lastModes.get(sensor.id);
+  return last && offered.includes(last) ? last : offered.find((mode) => mode !== WaterHeaterMode.Off);
+}
+
+function bindWaterHeaterService(
+  accessory: Accessory,
+  sensor: WaterHeaterControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  unitSystem: UnitSystem,
+): SensorServiceBinding {
+  const service = accessory.addService(Service.HeaterCooler, name, subtype);
+  const active = service.getCharacteristic(Characteristic.Active);
+  const activePerms = active.props.perms;
+  const currentState = service.getCharacteristic(Characteristic.CurrentHeaterCoolerState);
+  const temperature = service.getCharacteristic(Characteristic.CurrentTemperature);
+  const threshold = service.getCharacteristic(Characteristic.HeatingThresholdTemperature);
+  // without an off mode Home cannot turn it off, it shows as running
+  const running = () => !offersOff(sensor.propertySpecs) || (sensor.getValue(WaterHeaterProperty.Mode) ?? WaterHeaterMode.Off) !== WaterHeaterMode.Off;
+
+  service
+    .getCharacteristic(Characteristic.TargetHeaterCoolerState)
+    .updateValue(Characteristic.TargetHeaterCoolerState.HEAT)
+    .setProps({ validValues: [Characteristic.TargetHeaterCoolerState.HEAT] });
+
+  const show = (): void => {
+    const mode = sensor.getValue(WaterHeaterProperty.Mode);
+    if (mode && mode !== WaterHeaterMode.Off) lastModes.set(sensor.id, mode);
+
+    const target = sensor.getValue(WaterHeaterProperty.TargetTemperature);
+    if (typeof target === 'number') threshold.updateValue(clampToProps(threshold, target));
+    // the temperature is required, without a reading Home shows the target
+    const water = sensor.getValue(WaterHeaterProperty.CurrentTemperature);
+    temperature.updateValue(clampToProps(temperature, water ?? Number(threshold.value)));
+
+    const on = running();
+    const heating = water !== undefined && water < Number(threshold.value);
+    active.updateValue(on ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    currentState.updateValue(
+      !on ? Characteristic.CurrentHeaterCoolerState.INACTIVE : heating ? Characteristic.CurrentHeaterCoolerState.HEATING : Characteristic.CurrentHeaterCoolerState.IDLE,
+    );
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    active.setProps({ perms: offersOff(specs) ? activePerms : [Perms.NOTIFY, Perms.PAIRED_READ] });
+    narrowRange(threshold, propertySpec(sensor.type, specs, WaterHeaterProperty.TargetTemperature), sensor.getValue(WaterHeaterProperty.TargetTemperature));
+    show();
+  };
+
+  active
+    .onSet(async (value: CharacteristicValue) => {
+      const on = value === Characteristic.Active.ACTIVE;
+      if (on === running()) return;
+      const mode = on ? resumeMode(sensor) : WaterHeaterMode.Off;
+      if (mode) await sensor.updateValue(WaterHeaterProperty.Mode, mode);
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`water heater ${name} changed to`, change.newValue);
+      }
+    });
+
+  threshold.onSet(async (value: CharacteristicValue) => {
+    await sensor.updateValue(WaterHeaterProperty.TargetTemperature, value);
+  });
+
+  bindDisplayUnits(service, unitSystem);
+  narrow(sensor.propertySpecs);
+
+  const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onPropertySpecsChanged.subscribe(narrow)];
 
   return {
     services: [service],

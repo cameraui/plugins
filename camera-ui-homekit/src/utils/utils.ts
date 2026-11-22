@@ -4,6 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { HDSProtocolSpecificErrorReason } from '../hap.js';
 
 import type {
+  AirPurifierControlLike,
   AudioStreamInfo,
   BatteryInfoLike,
   CameraAspectRatio,
@@ -19,6 +20,7 @@ import type {
   ThermostatControlLike,
   ValveControlLike,
   VideoStreamInfo,
+  WaterHeaterControlLike,
 } from '@camera.ui/sdk';
 import type { H264Level, H264Profile } from '../hap.js';
 import type { CameraStorageValues } from '../types.js';
@@ -163,6 +165,10 @@ export function heightForAspectRatio(width: number, aspectRatio: CameraAspectRat
   return Math.round((width * h) / w / 2) * 2;
 }
 
+export function isAirPurifierControl(obj: any): obj is AirPurifierControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.AirPurifier;
+}
+
 export function isBatteryInfo(obj: any): obj is BatteryInfoLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Battery;
 }
@@ -197,6 +203,10 @@ export function isThermostatControl(obj: any): obj is ThermostatControlLike {
 
 export function isValveControl(obj: any): obj is ValveControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Valve;
+}
+
+export function isWaterHeaterControl(obj: any): obj is WaterHeaterControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.WaterHeater;
 }
 
 export async function PromiseTimeout<T>(promise: Promise<T> | (() => Promise<T>), ms: number, cleanup?: () => void, errorMessage?: string): Promise<T> {
