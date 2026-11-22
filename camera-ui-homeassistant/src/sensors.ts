@@ -60,6 +60,7 @@ const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   fan: SensorType.Fan,
   valve: SensorType.Valve,
   scene: SensorType.Scene,
+  humidifier: SensorType.Humidifier,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
   outlet: SensorType.Outlet,

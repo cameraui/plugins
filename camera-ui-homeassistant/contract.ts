@@ -37,6 +37,7 @@ export const contract: PluginContract = {
     SensorType.Fan,
     SensorType.Valve,
     SensorType.Scene,
+    SensorType.Humidifier,
     SensorType.SecuritySystem,
     SensorType.Switch,
     SensorType.Outlet,

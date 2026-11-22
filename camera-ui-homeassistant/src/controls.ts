@@ -11,6 +11,11 @@ import {
   GarageControl,
   GarageProperty,
   GarageState,
+  HumidifierAction,
+  HumidifierCapability,
+  HumidifierControl,
+  HumidifierKind,
+  HumidifierProperty,
   LightCapability,
   LightColorMode,
   LightControl,
@@ -46,10 +51,11 @@ import {
 import { fromStoredUnit, inStoredUnit } from './mapping.js';
 import { importOptions } from './types.js';
 
-import type { LightColor } from '@camera.ui/sdk';
+import type { LightColor, PropertySpecOverride } from '@camera.ui/sdk';
 import type { HaState, HaStateAttributes } from './types.js';
 
-export type ControlKind = 'lock' | 'garage' | 'cover' | 'thermostat' | 'fan' | 'valve' | 'scene' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
+export type ControlKind =
+  'lock' | 'garage' | 'cover' | 'thermostat' | 'fan' | 'valve' | 'scene' | 'humidifier' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
 
 export type CommandFn = (property: string, value: unknown) => Promise<void>;
 
@@ -61,7 +67,7 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
 
-// the EntityFeature bits of Home Assistant's cover, climate, fan and valve
+// the EntityFeature bits of Home Assistant's cover, climate, fan, valve and humidifier
 const COVER_FEATURES: [number, CoverCapability][] = [
   [4, CoverCapability.Position],
   [8, CoverCapability.Stop],
@@ -83,6 +89,8 @@ const FAN_FEATURES: [number, FanCapability][] = [
 ];
 
 const VALVE_FEATURES: [number, ValveCapability][] = [[4, ValveCapability.Position]];
+
+const HUMIDIFIER_FEATURES: [number, HumidifierCapability][] = [[1, HumidifierCapability.Mode]];
 
 const HA_COVER_STATES: Record<string, CoverState> = {
   open: CoverState.Open,
@@ -242,11 +250,7 @@ export class HaThermostatControl extends ThermostatControl {
       this.setPropertySpec(ThermostatProperty.TargetTemperatureLow, range);
       this.setPropertySpec(ThermostatProperty.TargetTemperatureHigh, range);
     }
-    const { min_humidity: minHumidity, max_humidity: maxHumidity, target_humidity_step: humidityStep } = attributes;
-    if (typeof minHumidity === 'number' && typeof maxHumidity === 'number') {
-      const humidity = typeof humidityStep === 'number' ? { step: humidityStep } : {};
-      this.setPropertySpec(ThermostatProperty.TargetHumidity, { min: minHumidity, max: maxHumidity, ...humidity });
-    }
+    this.setPropertySpec(ThermostatProperty.TargetHumidity, humidityRange(attributes));
     this.setPropertySpec(ThermostatProperty.Preset, choices(attributes.preset_modes));
     this.setPropertySpec(ThermostatProperty.FanMode, choices(attributes.fan_modes));
   }
@@ -348,6 +352,39 @@ export class HaSceneControl extends SceneControl {
 
   override async updateValue(property: string, value: unknown): Promise<void> {
     await super.updateValue(property, value);
+    await this.command(property, value);
+  }
+}
+
+export class HaHumidifierControl extends HumidifierControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  offerFeatures(attributes: HaStateAttributes): void {
+    const { supported_features: features = 0, device_class: deviceClass } = attributes;
+    const capabilities = [
+      ...(attributes.current_humidity != null ? [HumidifierCapability.Humidity] : []),
+      ...(attributes.action != null ? [HumidifierCapability.Action] : []),
+      ...supported(features, HUMIDIFIER_FEATURES),
+    ];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    this.setPropertySpec(HumidifierProperty.TargetHumidity, humidityRange(attributes));
+    this.setPropertySpec(HumidifierProperty.Mode, choices(attributes.available_modes));
+    const kind = Object.values(HumidifierKind).find((value) => value === deviceClass);
+    if (kind && kind !== this.getValue(HumidifierProperty.Kind)) this.setKind(kind);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
     await this.command(property, value);
   }
 }
@@ -477,6 +514,7 @@ export type HaControl =
   | HaFanControl
   | HaValveControl
   | HaSceneControl
+  | HaHumidifierControl
   | HaSecuritySystem
   | HaSwitchControl
   | HaOutletControl
@@ -494,6 +532,7 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'fan') return 'fan';
   if (domain === 'valve') return 'valve';
   if (domain === 'scene' || domain === 'script') return 'scene';
+  if (domain === 'humidifier') return 'humidifier';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -548,6 +587,11 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
     }
     case 'scene': {
       if (control instanceof HaSceneControl) control.apply(state, live);
+      break;
+    }
+    case 'humidifier': {
+      if (control instanceof HaHumidifierControl) control.offerFeatures(state.attributes);
+      control.writeStates(humidifierState(state));
       break;
     }
     case 'securitySystem': {
@@ -607,6 +651,9 @@ const FAN_PRESET: string = FanProperty.Preset;
 const VALVE_TARGET: string = ValveProperty.TargetState;
 const VALVE_POSITION: string = ValveProperty.TargetPosition;
 const SCENE_ACTIVE: string = SceneProperty.Active;
+const HUMIDIFIER_ON: string = HumidifierProperty.On;
+const HUMIDIFIER_TARGET: string = HumidifierProperty.TargetHumidity;
+const HUMIDIFIER_MODE: string = HumidifierProperty.Mode;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -658,6 +705,11 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
     case 'scene':
       if (property !== SCENE_ACTIVE || !value) return undefined;
       return { domain: entityId.split('.')[0], service: 'turn_on', data };
+    case 'humidifier':
+      if (property === HUMIDIFIER_ON) return { domain: 'humidifier', service: value ? 'turn_on' : 'turn_off', data };
+      if (property === HUMIDIFIER_TARGET) return { domain: 'humidifier', service: 'set_humidity', data: { ...data, humidity: value } };
+      if (property === HUMIDIFIER_MODE) return { domain: 'humidifier', service: 'set_mode', data: { ...data, mode: value } };
+      return undefined;
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
       const services: Record<number, string> = {
@@ -713,6 +765,8 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaValveControl(name, nativeId, command);
     case 'scene':
       return new HaSceneControl(name, nativeId, command);
+    case 'humidifier':
+      return new HaHumidifierControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -784,6 +838,17 @@ function valveState({ state, attributes }: HaState): Record<string, unknown> {
   return partial;
 }
 
+function humidifierState({ state, attributes }: HaState): Record<string, unknown> {
+  const { humidity, current_humidity: current, mode } = attributes;
+  const partial: Record<string, unknown> = { [HumidifierProperty.On]: state === 'on' };
+  if (typeof humidity === 'number') partial[HumidifierProperty.TargetHumidity] = humidity;
+  if (typeof current === 'number') partial[HumidifierProperty.CurrentHumidity] = current;
+  const action = Object.values(HumidifierAction).find((value) => value === attributes.action);
+  if (action) partial[HumidifierProperty.Action] = action;
+  if (typeof mode === 'string') partial[HumidifierProperty.Mode] = mode;
+  return partial;
+}
+
 function supported<T>(features: number, table: [number, T][]): T[] {
   return table.filter(([bit]) => features & bit).map(([, value]) => value);
 }
@@ -792,6 +857,16 @@ function isThermostatMode(value: unknown): value is ThermostatMode {
   return Object.values(ThermostatMode).some((mode) => mode === value);
 }
 
+function humidityRange({ min_humidity: min, max_humidity: max, target_humidity_step: step }: HaStateAttributes): PropertySpecOverride | undefined {
+  if (typeof min !== 'number' || typeof max !== 'number') return undefined;
+  return typeof step === 'number' ? { min, max, step } : { min, max };
+}
+
 function choices(values: unknown): { choices: { label: string; value: string }[] } | undefined {
-  return Array.isArray(values) ? { choices: values.map((value) => ({ label: String(value), value: String(value) })) } : undefined;
+  return Array.isArray(values) ? { choices: values.map((value) => ({ label: choiceLabel(String(value)), value: String(value) })) } : undefined;
+}
+
+function choiceLabel(value: string): string {
+  const words = value.replaceAll('_', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

@@ -9,6 +9,7 @@
 - **Lights bring their brightness and colors, outlets come in as outlets.** A light can be dimmed and set to the white tones and colors it has in Home Assistant. A switch with the device class Outlet comes in as an outlet when you adopt it, switches adopted before stay switches.
 - **Covers and thermostats come in.** Blinds, shutters, awnings, curtains, doors and windows open, close and stop from camera.ui, and move to a position or tilt when Home Assistant offers it. Climate entities come in as thermostats with their modes, target temperature or range, target humidity, presets and fan modes.
 - **Fans, valves, scenes and scripts come in.** A fan keeps its speeds, direction, oscillation and presets. Water and gas valves open and close, and move to a position when Home Assistant offers it. Scenes and scripts come in as scenes, running one in camera.ui runs it in Home Assistant.
+- **Humidifiers come in.** Humidifiers and dehumidifiers turn on and off from camera.ui and keep their target humidity and modes. They show the humidity they measure and whether they are working, when Home Assistant reports it.
 - **A jammed lock shows as jammed.** Before, it showed an unknown state.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
