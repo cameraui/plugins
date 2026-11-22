@@ -17,6 +17,9 @@ import {
   DisplayCapability,
   DisplayProperty,
   DoorbellProperty,
+  FanCapability,
+  FanDirection,
+  FanProperty,
   GarageProperty,
   GarageState,
   GlassBreakProperty,
@@ -33,6 +36,7 @@ import {
   OutletCapability,
   OutletProperty,
   PresenceProperty,
+  SceneProperty,
   SecuritySystemProperty,
   SecuritySystemState,
   SensorType,
@@ -45,12 +49,16 @@ import {
   ThermostatMode,
   ThermostatProperty,
   UnitSystem,
+  ValveCapability,
+  ValveKind,
+  ValveProperty,
+  ValveState,
   VibrationProperty,
 } from '@camera.ui/sdk';
 
 import { Categories, Characteristic, ColorUtils, Perms, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isLightControl, isThermostatControl } from '../utils/utils.js';
+import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isLightControl, isThermostatControl, isValveControl } from '../utils/utils.js';
 
 import type {
   BatteryInfoLike,
@@ -63,6 +71,7 @@ import type {
   SensorPropertyChoice,
   SensorPropertySpec,
   ThermostatControlLike,
+  ValveControlLike,
 } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicProps, CharacteristicValue } from '../hap.js';
 import type { HomeKitSensorType } from './sensorTypes.js';
@@ -99,16 +108,12 @@ interface SensorServiceConfig {
 }
 
 const LIGHT = 'light';
-
 const BATTERY = 'battery';
-
 const DISPLAY = 'display';
-
 const NOT_EXPORTED = 'not exported';
-
 const COVER = 'cover';
-
 const THERMOSTAT = 'thermostat';
+const VALVE = 'valve';
 
 // HomeKit takes color temperatures from 140 to 500 mired
 const MIRED_MIN = 140;
@@ -117,12 +122,17 @@ const MIRED_MAX = 500;
 // the Home app sends hue and saturation as two writes, the light gets them as one color
 const COLOR_WRITE_WINDOW = 50;
 
-type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof NOT_EXPORTED;
+// HomeKit takes valve durations up to an hour
+const VALVE_DURATION_MAX = 3600;
+
+type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof VALVE | typeof NOT_EXPORTED;
 
 interface Range {
   minValue: number;
   maxValue: number;
 }
+
+type ThermostatTarget = [characteristic: HAPCharacteristicConstructor, property: ThermostatProperty];
 
 const PRESS_EVENTS: Record<string, number> = {
   [ButtonPress.Single]: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
@@ -153,11 +163,21 @@ const HOMEKIT_MODES: Partial<Record<ThermostatMode, number>> = {
   [ThermostatMode.Auto]: Characteristic.TargetHeatingCoolingState.AUTO,
 };
 
-const TEMPERATURE_TARGETS: [characteristic: HAPCharacteristicConstructor, property: ThermostatProperty][] = [
+const TEMPERATURE_TARGETS: ThermostatTarget[] = [
   [Characteristic.TargetTemperature, ThermostatProperty.TargetTemperature],
   [Characteristic.HeatingThresholdTemperature, ThermostatProperty.TargetTemperatureLow],
   [Characteristic.CoolingThresholdTemperature, ThermostatProperty.TargetTemperatureHigh],
 ];
+
+const TARGET_HUMIDITY: ThermostatTarget = [Characteristic.TargetRelativeHumidity, ThermostatProperty.TargetHumidity];
+
+const THERMOSTAT_TARGETS = [...TEMPERATURE_TARGETS, TARGET_HUMIDITY];
+
+const LOCK_STATES: Partial<Record<LockState, number>> = {
+  [LockState.Secured]: Characteristic.LockCurrentState.SECURED,
+  [LockState.Unsecured]: Characteristic.LockCurrentState.UNSECURED,
+  [LockState.Jammed]: Characteristic.LockCurrentState.JAMMED,
+};
 
 const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Motion]: {
@@ -285,6 +305,60 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
       },
     ],
   },
+  [SensorType.Fan]: {
+    serviceType: Service.Fanv2,
+    typeName: 'fan',
+    category: Categories.FAN,
+    bindings: [
+      {
+        property: FanProperty.On,
+        characteristic: Characteristic.Active,
+        defaultValue: false,
+        toHAP: (v) => (v ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE),
+        fromHAP: (v) => v === Characteristic.Active.ACTIVE,
+        writable: true,
+      },
+      {
+        property: FanProperty.Speed,
+        characteristic: Characteristic.RotationSpeed,
+        defaultValue: 100,
+        writable: true,
+        capability: FanCapability.Speed,
+      },
+      {
+        property: FanProperty.Direction,
+        characteristic: Characteristic.RotationDirection,
+        defaultValue: FanDirection.Forward,
+        toHAP: (v) => (v === FanDirection.Reverse ? Characteristic.RotationDirection.COUNTER_CLOCKWISE : Characteristic.RotationDirection.CLOCKWISE),
+        fromHAP: (v) => (v === Characteristic.RotationDirection.COUNTER_CLOCKWISE ? FanDirection.Reverse : FanDirection.Forward),
+        writable: true,
+        capability: FanCapability.Direction,
+      },
+      {
+        property: FanProperty.Oscillating,
+        characteristic: Characteristic.SwingMode,
+        defaultValue: false,
+        toHAP: (v) => (v ? Characteristic.SwingMode.SWING_ENABLED : Characteristic.SwingMode.SWING_DISABLED),
+        fromHAP: (v) => v === Characteristic.SwingMode.SWING_ENABLED,
+        writable: true,
+        capability: FanCapability.Oscillation,
+      },
+    ],
+  },
+  // the scene resets active once it ran, so the switch turns itself off
+  [SensorType.Scene]: {
+    serviceType: Service.Switch,
+    typeName: 'scene',
+    category: Categories.SWITCH,
+    bindings: [
+      {
+        property: SceneProperty.Active,
+        characteristic: Characteristic.On,
+        defaultValue: false,
+        writable: true,
+      },
+    ],
+  },
   [SensorType.SecuritySystem]: {
     serviceType: Service.SecuritySystem,
     typeName: 'security system',
@@ -389,12 +463,7 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
         property: LockProperty.CurrentState,
         characteristic: Characteristic.LockCurrentState,
         defaultValue: LockState.Unknown,
-        toHAP: (v) =>
-          v === LockState.Secured
-            ? Characteristic.LockCurrentState.SECURED
-            : v === LockState.Unsecured
-              ? Characteristic.LockCurrentState.UNSECURED
-              : Characteristic.LockCurrentState.UNKNOWN,
+        toHAP: (v) => LOCK_STATES[v as LockState] ?? Characteristic.LockCurrentState.UNKNOWN,
       },
       {
         property: LockProperty.TargetState,
@@ -521,6 +590,7 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Display]: DISPLAY,
   [SensorType.Cover]: COVER,
   [SensorType.Thermostat]: THERMOSTAT,
+  [SensorType.Valve]: VALVE,
   [SensorType.Battery]: BATTERY,
 };
 
@@ -540,6 +610,7 @@ export function sensorCategory(sensor: SensorLike): Categories {
   if (spec === LIGHT) return Categories.LIGHTBULB;
   if (spec === DISPLAY) return Categories.SWITCH;
   if (isCoverControl(sensor)) return coverService(sensor).category;
+  if (isValveControl(sensor)) return isIrrigation(sensor) ? Categories.SPRINKLER : Categories.FAUCET;
   if (spec === THERMOSTAT) return Categories.THERMOSTAT;
   return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
@@ -564,6 +635,9 @@ export function addSensorServices(
   }
   if (isThermostatControl(sensor)) {
     return bindThermostatService(accessory, sensor, name, subtype, logger, unitSystem);
+  }
+  if (isValveControl(sensor)) {
+    return bindValveService(accessory, sensor, name, subtype, logger);
   }
 
   const spec = serviceSpec(sensor);
@@ -1054,9 +1128,9 @@ function bindThermostatService(
   const targetMode = service.getCharacteristic(Characteristic.TargetHeatingCoolingState);
   const targetModeBase = commandProps(targetMode);
   const offered = (capability: ThermostatCapability) => sensor.hasCapability(capability);
-  const targets = () => TEMPERATURE_TARGETS.filter(([characteristic]) => service.testCharacteristic(characteristic));
+  const targets = () => THERMOSTAT_TARGETS.filter(([characteristic]) => service.testCharacteristic(characteristic));
 
-  const bindTarget = ([characteristic, property]: (typeof TEMPERATURE_TARGETS)[number]): void => {
+  const bindTarget = ([characteristic, property]: ThermostatTarget): void => {
     service.getCharacteristic(characteristic).onSet(async (temperature: CharacteristicValue) => {
       await sensor.updateValue(property, temperature);
     });
@@ -1104,6 +1178,9 @@ function bindThermostatService(
     if (capabilities.includes(ThermostatCapability.Humidity) && !service.testCharacteristic(Characteristic.CurrentRelativeHumidity)) {
       service.addCharacteristic(Characteristic.CurrentRelativeHumidity);
     }
+    if (capabilities.includes(ThermostatCapability.TargetHumidity) && !service.testCharacteristic(Characteristic.TargetRelativeHumidity)) {
+      bindTarget(TARGET_HUMIDITY);
+    }
     narrow(sensor.propertySpecs);
     show();
   };
@@ -1145,4 +1222,81 @@ function thermostatMode(homeMode: number, spec: SensorPropertySpec | undefined):
   if (homeMode === Characteristic.TargetHeatingCoolingState.OFF) return ThermostatMode.Off;
   const offered = Object.values(spec?.values ?? {});
   return offered.includes(ThermostatMode.HeatCool) || !offered.includes(ThermostatMode.Auto) ? ThermostatMode.HeatCool : ThermostatMode.Auto;
+}
+
+function isIrrigation(sensor: ValveControlLike): boolean {
+  return sensor.getValue(ValveProperty.Kind) === ValveKind.Irrigation;
+}
+
+function bindValveService(accessory: Accessory, sensor: ValveControlLike, name: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
+  const service = accessory.addService(Service.Valve, name, subtype);
+  const active = service.getCharacteristic(Characteristic.Active);
+  const inUse = service.getCharacteristic(Characteristic.InUse);
+  const valveType = service.getCharacteristic(Characteristic.ValveType);
+
+  const index = sensor.getValue(ValveProperty.Index) ?? 0;
+  if (index > 0) {
+    const label = service.getCharacteristic(Characteristic.ServiceLabelIndex);
+    label.updateValue(clampToProps(label, index));
+  }
+
+  const show = (): void => {
+    const state = sensor.getValue(ValveProperty.CurrentState);
+    active.updateValue(sensor.getValue(ValveProperty.TargetState) === ValveState.Open ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    // a moving valve keeps its start, so Home shows it starting or stopping
+    inUse.updateValue(state === ValveState.Open || state === ValveState.Closing ? Characteristic.InUse.IN_USE : Characteristic.InUse.NOT_IN_USE);
+    valveType.updateValue(isIrrigation(sensor) ? Characteristic.ValveType.IRRIGATION : Characteristic.ValveType.GENERIC_VALVE);
+
+    if (service.testCharacteristic(Characteristic.SetDuration)) {
+      const duration = service.getCharacteristic(Characteristic.SetDuration);
+      const remaining = service.getCharacteristic(Characteristic.RemainingDuration);
+      duration.updateValue(clampToProps(duration, sensor.getValue(ValveProperty.Duration) ?? 0));
+      remaining.updateValue(clampToProps(remaining, sensor.getValue(ValveProperty.Remaining) ?? 0));
+    }
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    if (!service.testCharacteristic(Characteristic.SetDuration)) return;
+    const duration = service.getCharacteristic(Characteristic.SetDuration);
+    const spec = specs[ValveProperty.Duration];
+    if (spec?.step) duration.setProps({ minStep: spec.step });
+    setRange(
+      duration,
+      { minValue: Math.max(0, spec?.min ?? 0), maxValue: Math.min(VALVE_DURATION_MAX, spec?.max ?? VALVE_DURATION_MAX) },
+      sensor.getValue(ValveProperty.Duration) ?? 0,
+    );
+  };
+
+  const offer = (capabilities: readonly string[]): void => {
+    if (capabilities.includes(ValveCapability.Duration) && !service.testCharacteristic(Characteristic.SetDuration)) {
+      service.addCharacteristic(Characteristic.RemainingDuration);
+      service.addCharacteristic(Characteristic.SetDuration).onSet(async (seconds: CharacteristicValue) => {
+        await sensor.updateValue(ValveProperty.Duration, seconds);
+      });
+    }
+    narrow(sensor.propertySpecs);
+    show();
+  };
+
+  active
+    .onSet(async (value: CharacteristicValue) => {
+      await sensor.updateValue(ValveProperty.TargetState, value === Characteristic.Active.ACTIVE ? ValveState.Open : ValveState.Closed);
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`valve ${name} changed to`, change.newValue);
+      }
+    });
+
+  offer(sensor.capabilities);
+
+  const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onCapabilitiesChanged.subscribe(offer), sensor.onPropertySpecsChanged.subscribe(narrow)];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
 }

@@ -99,16 +99,16 @@ export class BridgedAccessory {
     if (mainService && battery) {
       mainService.addLinkedService(battery);
     }
-    this.labelButtons(services);
+    this.labelServices(services);
   }
 
-  private labelButtons(services: Service[]): void {
-    // Home orders several buttons of one accessory by their label index
-    const buttons = services.some((service) => service.UUID === Service.StatelessProgrammableSwitch.UUID);
+  private labelServices(services: Service[]): void {
+    // Home orders several buttons or valves of one accessory by their label index
+    const indexed = services.some((service) => service.testCharacteristic(Characteristic.ServiceLabelIndex));
     const label = this.accessory.getService(Service.ServiceLabel);
-    if (buttons && !label) {
+    if (indexed && !label) {
       this.accessory.addService(Service.ServiceLabel).setCharacteristic(Characteristic.ServiceLabelNamespace, Characteristic.ServiceLabelNamespace.ARABIC_NUMERALS);
-    } else if (!buttons && label) {
+    } else if (!indexed && label) {
       this.accessory.removeService(label);
     }
   }

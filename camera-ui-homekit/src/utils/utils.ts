@@ -16,6 +16,7 @@ import type {
   MotionSensorLike,
   SirenControlLike,
   ThermostatControlLike,
+  ValveControlLike,
   VideoStreamInfo,
 } from '@camera.ui/sdk';
 import type { H264Level, H264Profile } from '../hap.js';
@@ -187,6 +188,10 @@ export function isSirenControl(obj: any): obj is SirenControlLike {
 
 export function isThermostatControl(obj: any): obj is ThermostatControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Thermostat;
+}
+
+export function isValveControl(obj: any): obj is ValveControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Valve;
 }
 
 export async function PromiseTimeout<T>(promise: Promise<T> | (() => Promise<T>), ms: number, cleanup?: () => void, errorMessage?: string): Promise<T> {
