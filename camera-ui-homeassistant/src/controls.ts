@@ -1,4 +1,7 @@
 import {
+  AirPurifierCapability,
+  AirPurifierControl,
+  AirPurifierProperty,
   CoverCapability,
   CoverControl,
   CoverKind,
@@ -46,18 +49,37 @@ import {
   ValveKind,
   ValveProperty,
   ValveState,
+  WaterHeaterCapability,
+  WaterHeaterControl,
+  WaterHeaterMode,
+  WaterHeaterProperty,
 } from '@camera.ui/sdk';
 
 import { fromStoredUnit, inStoredUnit } from './mapping.js';
 import { importOptions } from './types.js';
 
 import type { LightColor, PropertySpecOverride } from '@camera.ui/sdk';
+import type { PurifierPart } from './deviceSensors.js';
 import type { HaState, HaStateAttributes } from './types.js';
 
 export type ControlKind =
-  'lock' | 'garage' | 'cover' | 'thermostat' | 'fan' | 'valve' | 'scene' | 'humidifier' | 'securitySystem' | 'switch' | 'outlet' | 'light' | 'siren';
+  | 'lock'
+  | 'garage'
+  | 'cover'
+  | 'thermostat'
+  | 'fan'
+  | 'valve'
+  | 'scene'
+  | 'humidifier'
+  | 'airPurifier'
+  | 'waterHeater'
+  | 'securitySystem'
+  | 'switch'
+  | 'outlet'
+  | 'light'
+  | 'siren';
 
-export type CommandFn = (property: string, value: unknown) => Promise<void>;
+export type CommandFn = (property: string, value: unknown, entityId?: string) => Promise<void>;
 
 const ARM_FEATURES: [number, SecuritySystemState][] = [
   [1, SecuritySystemState.StayArm],
@@ -67,7 +89,7 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
 
-// the EntityFeature bits of Home Assistant's cover, climate, fan, valve and humidifier
+// the EntityFeature bits of Home Assistant's cover, climate, fan, valve, humidifier and water heater
 const COVER_FEATURES: [number, CoverCapability][] = [
   [4, CoverCapability.Position],
   [8, CoverCapability.Stop],
@@ -91,6 +113,13 @@ const FAN_FEATURES: [number, FanCapability][] = [
 const VALVE_FEATURES: [number, ValveCapability][] = [[4, ValveCapability.Position]];
 
 const HUMIDIFIER_FEATURES: [number, HumidifierCapability][] = [[1, HumidifierCapability.Mode]];
+
+const PURIFIER_FEATURES: [number, AirPurifierCapability][] = [
+  [1, AirPurifierCapability.Speed],
+  [8, AirPurifierCapability.Preset],
+];
+
+const WATER_HEATER_FEATURES: [number, WaterHeaterCapability][] = [[4, WaterHeaterCapability.Away]];
 
 const HA_COVER_STATES: Record<string, CoverState> = {
   open: CoverState.Open,
@@ -119,10 +148,40 @@ const FAHRENHEIT = '°F';
 
 const KELVIN = sensorMeta(SensorType.Light)?.properties[LightProperty.ColorTemperature];
 
+const WATER_TEMPERATURE = sensorMeta(SensorType.WaterHeater)?.properties[WaterHeaterProperty.TargetTemperature];
+
 export interface ServiceCall {
   domain: string;
   service: string;
   data?: Record<string, unknown>;
+}
+
+export class HaTemperatureScale {
+  public unit = CELSIUS;
+
+  private step = 0.5;
+
+  range({ min_temp: min, max_temp: max, target_temp_step: step }: HaStateAttributes): { min: number; max: number; step: number } | undefined {
+    // without a step Home Assistant moves 1 °F or 0.5 °C
+    this.step = typeof step === 'number' ? step : this.unit === FAHRENHEIT ? 1 : 0.5;
+    if (typeof min !== 'number' || typeof max !== 'number') return undefined;
+    return {
+      min: this.inCelsius(min),
+      max: this.inCelsius(max),
+      step: this.unit === FAHRENHEIT ? Math.round((this.step / 1.8) * 1000) / 1000 : this.step,
+    };
+  }
+
+  inCelsius(value: number): number {
+    return inStoredUnit(value, this.unit, CELSIUS);
+  }
+
+  inHaUnit(value: number | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    // the device takes its own steps only, a °C value would land between two °F steps
+    const steps = Math.round(fromStoredUnit(value, CELSIUS, this.unit) / this.step);
+    return Math.round(steps * this.step * 100) / 100;
+  }
 }
 
 export class HaLockControl extends LockControl {
@@ -191,9 +250,7 @@ export class HaCoverControl extends CoverControl {
 }
 
 export class HaThermostatControl extends ThermostatControl {
-  public haTemperatureUnit = CELSIUS;
-
-  private haStep = 0.5;
+  public readonly temperatures = new HaTemperatureScale();
 
   constructor(
     name: string,
@@ -214,7 +271,7 @@ export class HaThermostatControl extends ThermostatControl {
     if (Object.values(ThermostatAction).some((action) => action === attributes.hvac_action)) partial[ThermostatProperty.Action] = attributes.hvac_action;
     for (const [attribute, property] of CLIMATE_TEMPERATURES) {
       const value = attributes[attribute];
-      if (typeof value === 'number') partial[property] = this.inCelsius(value);
+      if (typeof value === 'number') partial[property] = this.temperatures.inCelsius(value);
     }
     if (typeof attributes.current_humidity === 'number') partial[ThermostatProperty.CurrentHumidity] = attributes.current_humidity;
     if (typeof attributes.humidity === 'number') partial[ThermostatProperty.TargetHumidity] = attributes.humidity;
@@ -229,7 +286,7 @@ export class HaThermostatControl extends ThermostatControl {
   }
 
   private offerFeatures(attributes: HaStateAttributes): void {
-    const { supported_features: features = 0, hvac_modes: modes, min_temp: min, max_temp: max, target_temp_step: step } = attributes;
+    const { supported_features: features = 0, hvac_modes: modes } = attributes;
     const capabilities = [
       ...supported(features, CLIMATE_FEATURES),
       ...(attributes.hvac_action != null ? [ThermostatCapability.Action] : []),
@@ -238,14 +295,8 @@ export class HaThermostatControl extends ThermostatControl {
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
 
     if (Array.isArray(modes)) this.setPropertySpec(ThermostatProperty.Mode, { values: modes.filter(isThermostatMode) });
-    // without a step Home Assistant moves 1 °F or 0.5 °C
-    this.haStep = typeof step === 'number' ? step : this.haTemperatureUnit === FAHRENHEIT ? 1 : 0.5;
-    if (typeof min === 'number' && typeof max === 'number') {
-      const range = {
-        min: this.inCelsius(min),
-        max: this.inCelsius(max),
-        step: this.haTemperatureUnit === FAHRENHEIT ? Math.round((this.haStep / 1.8) * 1000) / 1000 : this.haStep,
-      };
+    const range = this.temperatures.range(attributes);
+    if (range) {
       this.setPropertySpec(ThermostatProperty.TargetTemperature, range);
       this.setPropertySpec(ThermostatProperty.TargetTemperatureLow, range);
       this.setPropertySpec(ThermostatProperty.TargetTemperatureHigh, range);
@@ -258,20 +309,12 @@ export class HaThermostatControl extends ThermostatControl {
   private commandValue(property: string, value: unknown): unknown {
     // Home Assistant sets a range only with both ends
     if (property === THERMOSTAT_LOW || property === THERMOSTAT_HIGH) {
-      return [this.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureLow)), this.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureHigh))];
+      return [
+        this.temperatures.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureLow)),
+        this.temperatures.inHaUnit(this.getValue(ThermostatProperty.TargetTemperatureHigh)),
+      ];
     }
-    return property === THERMOSTAT_TARGET ? this.inHaUnit(Number(value)) : value;
-  }
-
-  private inCelsius(value: number): number {
-    return inStoredUnit(value, this.haTemperatureUnit, CELSIUS);
-  }
-
-  private inHaUnit(value: number | undefined): number | undefined {
-    if (value === undefined) return undefined;
-    // the device takes its own steps only, a °C value would land between two °F steps
-    const steps = Math.round(fromStoredUnit(value, CELSIUS, this.haTemperatureUnit) / this.haStep);
-    return Math.round(steps * this.haStep * 100) / 100;
+    return property === THERMOSTAT_TARGET ? this.temperatures.inHaUnit(Number(value)) : value;
   }
 }
 
@@ -291,8 +334,7 @@ export class HaFanControl extends FanControl {
   offerFeatures({ supported_features: features = 0, percentage_step: step, preset_modes: presets }: HaStateAttributes): void {
     const capabilities = supported(features, FAN_FEATURES);
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
-    // rounded down, a step above 100 / speeds would skip a speed
-    if (typeof step === 'number') this.setPropertySpec(FanProperty.Speed, { step: Math.floor(step) });
+    this.setPropertySpec(FanProperty.Speed, speedStep(step));
     this.setPropertySpec(FanProperty.Preset, choices(presets));
   }
 
@@ -386,6 +428,154 @@ export class HaHumidifierControl extends HumidifierControl {
   override async updateValue(property: string, value: unknown): Promise<void> {
     this._writeState({ [property]: value });
     await this.command(property, value);
+  }
+}
+
+export class HaAirPurifierControl extends AirPurifierControl {
+  private parts = new Map<string, PurifierPart>();
+  private featureCapabilities: AirPurifierCapability[] = [];
+  private autoPreset?: string;
+  private presets: string[] = [];
+  private filterLives = new Map<string, number>();
+  private haSpeed?: number;
+
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  get entityIds(): string[] {
+    return [...this.parts.keys()];
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  follow(parts: Map<string, PurifierPart>): void {
+    this.parts = parts;
+    for (const entityId of this.filterLives.keys()) if (!parts.has(entityId)) this.filterLives.delete(entityId);
+    this.offerCapabilities();
+  }
+
+  apply({ state, attributes }: HaState): void {
+    const { supported_features: features = 0, percentage, percentage_step: step, preset_modes: presets, preset_mode: preset } = attributes;
+    this.featureCapabilities = supported(features, PURIFIER_FEATURES);
+    this.presets = Array.isArray(presets) ? presets.map(String) : [];
+    this.autoPreset = this.presets.find((value) => value.toLowerCase() === 'auto');
+    this.offerCapabilities();
+    this.setPropertySpec(AirPurifierProperty.Speed, speedStep(step));
+    this.setPropertySpec(AirPurifierProperty.Preset, choices(presets));
+
+    // an off purifier reports 0 %, the slider keeps the last speed
+    this.haSpeed = typeof percentage === 'number' && percentage > 0 ? percentage : undefined;
+    this.writeStates({
+      [AirPurifierProperty.On]: state === 'on',
+      [AirPurifierProperty.Speed]: this.haSpeed,
+      [AirPurifierProperty.Preset]: typeof preset === 'string' ? preset : undefined,
+      [AirPurifierProperty.Auto]: this.autoPreset !== undefined && preset === this.autoPreset,
+    });
+  }
+
+  applyPart(entityId: string, state: HaState | undefined): void {
+    const part = this.parts.get(entityId);
+    if (!part || !state || state.state === 'unavailable' || state.state === 'unknown') return;
+    if (part !== AirPurifierProperty.FilterLife) {
+      this.writeStates({ [part]: state.state === 'on' });
+      return;
+    }
+    const life = Number(state.state);
+    if (!Number.isFinite(life)) return;
+    // with a HEPA and a carbon filter the one that runs out first counts
+    this.filterLives.set(entityId, life);
+    const lowest = Math.min(...this.filterLives.values());
+    this.setFilterLife(lowest);
+    // purifier apps ask for a new filter at about 10 % life left
+    if (!this.partEntity(AirPurifierProperty.FilterChange)) this.setFilterChange(lowest <= 10);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
+    if (property === PURIFIER_AUTO) {
+      await (value ? this.command(PURIFIER_PRESET, this.autoPreset) : this.leaveAuto());
+      return;
+    }
+    await this.command(property, value, property === PURIFIER_CHILD_LOCK ? this.partEntity(AirPurifierProperty.ChildLock) : undefined);
+  }
+
+  private async leaveAuto(): Promise<void> {
+    // auto is a preset in Home Assistant, a speed or another preset leaves it
+    if (this.hasCapability(AirPurifierCapability.Speed)) return await this.command(PURIFIER_SPEED, this.haSpeed ?? 50);
+    const other = this.presets.find((preset) => preset !== this.autoPreset);
+    if (other) await this.command(PURIFIER_PRESET, other);
+  }
+
+  private offerCapabilities(): void {
+    const capabilities = [
+      ...this.featureCapabilities,
+      ...(this.autoPreset ? [AirPurifierCapability.Auto] : []),
+      ...(this.partEntity(AirPurifierProperty.ChildLock) ? [AirPurifierCapability.ChildLock] : []),
+      ...(this.partEntity(AirPurifierProperty.FilterLife) ? [AirPurifierCapability.Filter] : []),
+    ];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+  }
+
+  private partEntity(part: PurifierPart): string | undefined {
+    return [...this.parts].find(([, candidate]) => candidate === part)?.[0];
+  }
+}
+
+export class HaWaterHeaterControl extends WaterHeaterControl {
+  public readonly temperatures = new HaTemperatureScale();
+
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state, attributes }: HaState): void {
+    this.offerFeatures(attributes);
+    const { current_temperature: current, temperature: target, away_mode: away } = attributes;
+    const partial: Record<string, unknown> = {};
+    if (isWaterHeaterMode(state)) partial[WaterHeaterProperty.Mode] = state;
+    if (typeof current === 'number') partial[WaterHeaterProperty.CurrentTemperature] = this.temperatures.inCelsius(current);
+    if (typeof target === 'number') partial[WaterHeaterProperty.TargetTemperature] = this.temperatures.inCelsius(target);
+    if (typeof away === 'string') partial[WaterHeaterProperty.Away] = away === 'on';
+    this.writeStates(partial);
+  }
+
+  override async updateValue(property: string, value: unknown): Promise<void> {
+    this._writeState({ [property]: value });
+    await this.command(property, property === WATER_HEATER_TARGET ? this.temperatures.inHaUnit(Number(value)) : value);
+  }
+
+  private offerFeatures(attributes: HaStateAttributes): void {
+    const capabilities = supported(attributes.supported_features ?? 0, WATER_HEATER_FEATURES);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+
+    if (Array.isArray(attributes.operation_list)) {
+      const modes = attributes.operation_list.filter(isWaterHeaterMode);
+      // the host drops an empty list with a warning
+      this.setPropertySpec(WaterHeaterProperty.Mode, modes.length ? { values: modes } : undefined);
+    }
+    const range = this.temperatures.range(attributes);
+    if (!range) return;
+    // the host drops a limit outside the type's range
+    this.setPropertySpec(WaterHeaterProperty.TargetTemperature, {
+      ...range,
+      min: Math.max(range.min, WATER_TEMPERATURE?.min ?? -Infinity),
+      max: Math.min(range.max, WATER_TEMPERATURE?.max ?? Infinity),
+    });
   }
 }
 
@@ -515,6 +705,8 @@ export type HaControl =
   | HaValveControl
   | HaSceneControl
   | HaHumidifierControl
+  | HaAirPurifierControl
+  | HaWaterHeaterControl
   | HaSecuritySystem
   | HaSwitchControl
   | HaOutletControl
@@ -533,6 +725,7 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'valve') return 'valve';
   if (domain === 'scene' || domain === 'script') return 'scene';
   if (domain === 'humidifier') return 'humidifier';
+  if (domain === 'water_heater') return 'waterHeater';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -592,6 +785,14 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
     case 'humidifier': {
       if (control instanceof HaHumidifierControl) control.offerFeatures(state.attributes);
       control.writeStates(humidifierState(state));
+      break;
+    }
+    case 'airPurifier': {
+      if (control instanceof HaAirPurifierControl) control.apply(state);
+      break;
+    }
+    case 'waterHeater': {
+      if (control instanceof HaWaterHeaterControl) control.apply(state);
       break;
     }
     case 'securitySystem': {
@@ -654,6 +855,13 @@ const SCENE_ACTIVE: string = SceneProperty.Active;
 const HUMIDIFIER_ON: string = HumidifierProperty.On;
 const HUMIDIFIER_TARGET: string = HumidifierProperty.TargetHumidity;
 const HUMIDIFIER_MODE: string = HumidifierProperty.Mode;
+const PURIFIER_SPEED: string = AirPurifierProperty.Speed;
+const PURIFIER_AUTO: string = AirPurifierProperty.Auto;
+const PURIFIER_PRESET: string = AirPurifierProperty.Preset;
+const PURIFIER_CHILD_LOCK: string = AirPurifierProperty.ChildLock;
+const WATER_HEATER_MODE: string = WaterHeaterProperty.Mode;
+const WATER_HEATER_TARGET: string = WaterHeaterProperty.TargetTemperature;
+const WATER_HEATER_AWAY: string = WaterHeaterProperty.Away;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -709,6 +917,15 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       if (property === HUMIDIFIER_ON) return { domain: 'humidifier', service: value ? 'turn_on' : 'turn_off', data };
       if (property === HUMIDIFIER_TARGET) return { domain: 'humidifier', service: 'set_humidity', data: { ...data, humidity: value } };
       if (property === HUMIDIFIER_MODE) return { domain: 'humidifier', service: 'set_mode', data: { ...data, mode: value } };
+      return undefined;
+    case 'airPurifier':
+      if (property === PURIFIER_CHILD_LOCK) return { domain: 'switch', service: value ? 'turn_on' : 'turn_off', data };
+      // a purifier is a fan entity, its on, speed and preset carry the fan's names
+      return commandToService('fan', entityId, property, value);
+    case 'waterHeater':
+      if (property === WATER_HEATER_MODE) return { domain: 'water_heater', service: 'set_operation_mode', data: { ...data, operation_mode: value } };
+      if (property === WATER_HEATER_TARGET) return { domain: 'water_heater', service: 'set_temperature', data: { ...data, temperature: value } };
+      if (property === WATER_HEATER_AWAY) return { domain: 'water_heater', service: 'set_away_mode', data: { ...data, away_mode: value } };
       return undefined;
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
@@ -767,6 +984,10 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaSceneControl(name, nativeId, command);
     case 'humidifier':
       return new HaHumidifierControl(name, nativeId, command);
+    case 'airPurifier':
+      return new HaAirPurifierControl(name, nativeId, command);
+    case 'waterHeater':
+      return new HaWaterHeaterControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -855,6 +1076,15 @@ function supported<T>(features: number, table: [number, T][]): T[] {
 
 function isThermostatMode(value: unknown): value is ThermostatMode {
   return Object.values(ThermostatMode).some((mode) => mode === value);
+}
+
+function isWaterHeaterMode(value: unknown): value is WaterHeaterMode {
+  return Object.values(WaterHeaterMode).some((mode) => mode === value);
+}
+
+function speedStep(step: unknown): PropertySpecOverride | undefined {
+  // rounded down, a step above 100 / speeds would skip a speed
+  return typeof step === 'number' ? { step: Math.floor(step) } : undefined;
 }
 
 function humidityRange({ min_humidity: min, max_humidity: max, target_humidity_step: step }: HaStateAttributes): PropertySpecOverride | undefined {

@@ -61,6 +61,8 @@ const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   valve: SensorType.Valve,
   scene: SensorType.Scene,
   humidifier: SensorType.Humidifier,
+  airPurifier: SensorType.AirPurifier,
+  waterHeater: SensorType.WaterHeater,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
   outlet: SensorType.Outlet,
@@ -155,7 +157,12 @@ export function entityUnavailable(imported: ImportedSensor, state: HaState): boo
   if (state.state === 'unavailable') return true;
   // an event's or scene's state is the time it last fired, unknown before the first time
   const timestamped = imported.kind === 'doorbell' || imported.kind === 'button' || (imported.kind === 'control' && imported.controlKind === 'scene');
-  return state.state === 'unknown' && !timestamped;
+  return state.state === 'unknown' && !timestamped && !isWaterHeater(imported);
+}
+
+function isWaterHeater(imported: ImportedSensor): boolean {
+  // a water heater's state is its operation, unknown when it has none
+  return imported.kind === 'control' && imported.controlKind === 'waterHeater';
 }
 
 export function applyEntityState(imported: ImportedSensor, state: HaState, live: boolean, detection: Detection | undefined): void {
@@ -178,7 +185,7 @@ export function applyEntityState(imported: ImportedSensor, state: HaState, live:
     return;
   }
 
-  if (state.state === 'unavailable' || state.state === 'unknown') return;
+  if (state.state === 'unavailable' || (state.state === 'unknown' && !isWaterHeater(imported))) return;
 
   if (imported.kind === 'control') {
     applyControlState(imported.controlKind, imported.sensor, state, live);

@@ -1,7 +1,7 @@
-import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
+import { API_EVENT, BasePlugin, SensorType } from '@camera.ui/sdk';
 
 import { cameraConfig, cameraGroups, discoveredCamera, groupNativeId, HaCamera } from './cameras.js';
-import { commandToService, HaThermostatControl } from './controls.js';
+import { commandToService, HaAirPurifierControl, HaThermostatControl, HaWaterHeaterControl } from './controls.js';
 import {
   anchorEntity,
   DEVICE_SENSOR_KINDS,
@@ -9,9 +9,12 @@ import {
   deviceSensorDevice,
   deviceSensorEntities,
   deviceSensorId,
-  isDeviceSensorState,
+  isDevicePartState,
   parseDeviceSensorId,
   partDevices,
+  purifierDevices,
+  PURIFIER_PARTS_KIND,
+  purifierPart,
 } from './deviceSensors.js';
 import { entityDevice } from './devices.js';
 import { HaClient, resolveTarget } from './ha.js';
@@ -37,11 +40,10 @@ import type {
   PluginAPI,
   Sensor,
   SensorDiscoveryProvider,
-  SensorType,
 } from '@camera.ui/sdk';
 import type { CameraGroup, CameraHost } from './cameras.js';
 import type { CommandFn, ControlKind } from './controls.js';
-import type { DeviceSensorKind } from './deviceSensors.js';
+import type { DeviceSensorKind, PurifierPart } from './deviceSensors.js';
 import type { HaConnectionTarget } from './ha.js';
 import type { Detection } from './integrations/types.js';
 import type { ImportedSensor } from './sensors.js';
@@ -75,6 +77,8 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private byEntityId = new Map<string, BoundSensor>();
   private deviceSensors = new Map<string, DeviceSensor>();
   private deviceSensorByEntity = new Map<string, DeviceSensor>();
+  private purifierByPart = new Map<string, HaAirPurifierControl>();
+  private purifiers = new Set<string>();
   private registry?: Registry;
   private lastStates = new Map<string, HaState>();
   private temperatureUnit?: string;
@@ -220,7 +224,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       return [];
     }
     const states = await client.fetchStates();
-    this.rememberStates(states);
+    this.rememberStates(registry, states);
 
     const result: DiscoveredSensor[] = [];
     const doorbells = this.doorbellIds();
@@ -269,7 +273,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   async onSensorUnadopted(nativeId: string): Promise<void> {
     const deviceSensor = this.deviceSensors.get(nativeId);
     if (deviceSensor) {
-      this.followDeviceSensor(deviceSensor, new Map());
+      followEntities(this.deviceSensorByEntity, deviceSensor, new Map());
       this.deviceSensors.delete(nativeId);
       return;
     }
@@ -327,8 +331,8 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   }
 
   private commandFor(nativeId: string, kind: ControlKind): CommandFn {
-    return async (property, value) => {
-      const entityId = this.bound.get(nativeId)?.entityId;
+    return async (property, value, target) => {
+      const entityId = target ?? this.bound.get(nativeId)?.entityId;
       if (!entityId || !this.client) return;
       const call = commandToService(kind, entityId, property, value);
       if (!call) return;
@@ -405,7 +409,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       this.logger.warn('Could not load the Home Assistant entity registry, adopted entities stay unavailable until the next sync:', error);
       return;
     }
-    this.rememberStates(states);
+    this.rememberStates(registry, states);
     this.resolveAll(registry);
     await this.refreshCameras(registry, states);
   }
@@ -534,6 +538,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       const grouped = entityDevice(registry, entry, sensor.type);
       sensor.setDeviceInfo(grouped?.device, { primary: grouped?.primary });
     }
+    if (sensor instanceof HaAirPurifierControl) this.followPurifier(sensor, registry, entry?.device_id);
     const state = this.lastStates.get(entityId);
     if (!state) {
       sensor.setSourceState('unavailable');
@@ -545,7 +550,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private resolveDeviceSensor(deviceSensor: DeviceSensor, registry: Registry): Resolution {
     const { kind, deviceId, sensor } = deviceSensor;
     const entities = registry.devices.has(deviceId) ? deviceSensorEntities(kind, registry, this.lastStates.values(), deviceId) : new Map<string, string>();
-    this.followDeviceSensor(deviceSensor, entities);
+    followEntities(this.deviceSensorByEntity, deviceSensor, entities);
     if (!deviceSensor.anchorEntityId) {
       sensor.setSourceState('removed');
       return 'removed';
@@ -555,23 +560,22 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     return sensor.sourceState === 'connected' ? 'connected' : 'unavailable';
   }
 
-  private followDeviceSensor(deviceSensor: DeviceSensor, entities: Map<string, string>): void {
-    for (const entityId of deviceSensor.entityIds) {
-      if (this.deviceSensorByEntity.get(entityId) === deviceSensor) this.deviceSensorByEntity.delete(entityId);
-    }
-    deviceSensor.follow(entities);
-    for (const entityId of entities.keys()) this.deviceSensorByEntity.set(entityId, deviceSensor);
+  private followPurifier(purifier: HaAirPurifierControl, registry: Registry, deviceId: string | null | undefined): void {
+    const parts = deviceId ? deviceSensorEntities(PURIFIER_PARTS_KIND, registry, this.lastStates.values(), deviceId) : new Map<string, PurifierPart>();
+    followEntities(this.purifierByPart, purifier, parts);
+    for (const entityId of parts.keys()) purifier.applyPart(entityId, this.lastStates.get(entityId));
   }
 
   private applyState(bound: BoundSensor, state: HaState, live: boolean): 'connected' | 'unavailable' {
+    const sensor = bound.imported.sensor;
     if (entityUnavailable(bound.imported, state)) {
-      bound.imported.sensor.setSourceState('unavailable');
+      sensor.setSourceState('unavailable');
       return 'unavailable';
     }
-    // climate entities report in the unit system of Home Assistant
-    if (bound.imported.sensor instanceof HaThermostatControl && this.temperatureUnit) bound.imported.sensor.haTemperatureUnit = this.temperatureUnit;
+    // climate and water heater entities report in the unit system of Home Assistant
+    if ((sensor instanceof HaThermostatControl || sensor instanceof HaWaterHeaterControl) && this.temperatureUnit) sensor.temperatures.unit = this.temperatureUnit;
     applyEntityState(bound.imported, state, live, this.cameraDetection(state, this.doorbellIds()));
-    bound.imported.sensor.setSourceState('connected');
+    sensor.setSourceState('connected');
     return 'connected';
   }
 
@@ -586,6 +590,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   private detach(bound: BoundSensor): void {
     if (bound.entityId && this.byEntityId.get(bound.entityId) === bound) this.byEntityId.delete(bound.entityId);
     bound.entityId = undefined;
+    if (bound.imported.sensor instanceof HaAirPurifierControl) followEntities(this.purifierByPart, bound.imported.sensor, new Map());
   }
 
   private markAllUnavailable(): void {
@@ -614,6 +619,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
       this.lastStates.delete(entityId);
     }
     deviceSensor?.apply(entityId, state ?? undefined);
+    this.purifierByPart.get(entityId)?.applyPart(entityId, state ?? undefined);
     if (!bound) return;
 
     if (!state) {
@@ -657,19 +663,28 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
     }
   }
 
-  private rememberStates(states: HaState[]): void {
+  private rememberStates(registry: Registry, states: HaState[]): void {
+    this.purifiers = purifierDevices(registry, states);
     const doorbells = this.doorbellIds();
     const relevant = states.filter((state) => this.isTracked(state, doorbells));
     this.lastStates = new Map(relevant.map((state) => [state.entity_id, state]));
   }
 
   private isTracked(state: HaState, doorbells: ReadonlySet<string>): boolean {
-    return this.byEntityId.has(state.entity_id) || this.importableType(state, doorbells) !== undefined || isDeviceSensorState(this.registry, state);
+    return this.byEntityId.has(state.entity_id) || this.importableType(state, doorbells) !== undefined || isDevicePartState(this.registry, state);
   }
 
   private importableType(state: HaState, doorbells: ReadonlySet<string>): SensorType | undefined {
     const detection = this.cameraDetection(state, doorbells);
-    return detection ? detectionSensorType(detection) : importableSensorType(state, doorbells);
+    if (detection) return detectionSensorType(detection);
+    const registry = this.registry;
+    const deviceId = registry?.byEntityId.get(state.entity_id)?.device_id;
+    if (registry && deviceId && this.purifiers.has(deviceId)) {
+      if (state.entity_id.startsWith('fan.')) return SensorType.AirPurifier;
+      // the purifier shows its filter and child lock itself
+      if (purifierPart(registry, state)) return undefined;
+    }
+    return importableSensorType(state, doorbells);
   }
 
   private cameraDetection(state: HaState, doorbells: ReadonlySet<string>): Detection | undefined {
@@ -697,6 +712,18 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
         .filter(Boolean),
     );
   }
+}
+
+function followEntities<P, T extends { readonly entityIds: string[]; follow(entities: Map<string, P>): void }>(
+  index: Map<string, T>,
+  follower: T,
+  entities: Map<string, P>,
+): void {
+  for (const entityId of follower.entityIds) {
+    if (index.get(entityId) === follower) index.delete(entityId);
+  }
+  follower.follow(entities);
+  for (const entityId of entities.keys()) index.set(entityId, follower);
 }
 
 function statesById(states: HaState[]): Map<string, HaState> {

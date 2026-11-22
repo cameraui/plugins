@@ -10,6 +10,7 @@
 - **Covers and thermostats come in.** Blinds, shutters, awnings, curtains, doors and windows open, close and stop from camera.ui, and move to a position or tilt when Home Assistant offers it. Climate entities come in as thermostats with their modes, target temperature or range, target humidity, presets and fan modes.
 - **Fans, valves, scenes and scripts come in.** A fan keeps its speeds, direction, oscillation and presets. Water and gas valves open and close, and move to a position when Home Assistant offers it. Scenes and scripts come in as scenes, running one in camera.ui runs it in Home Assistant.
 - **Humidifiers come in.** Humidifiers and dehumidifiers turn on and off from camera.ui and keep their target humidity and modes. They show the humidity they measure and whether they are working, when Home Assistant reports it.
+- **Air purifiers and water heaters come in.** A fan whose device reports its filter life comes in as an air purifier, with its speed, presets, auto mode, filter life and child lock. Purifiers you adopted as fans before stay fans. Water heaters keep their modes, target temperature and away mode.
 - **A jammed lock shows as jammed.** Before, it showed an unknown state.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 

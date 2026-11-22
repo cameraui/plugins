@@ -1,4 +1,4 @@
-import { AirQualityProperty, SensorType } from '@camera.ui/sdk';
+import { AirPurifierProperty, AirQualityProperty, SensorType } from '@camera.ui/sdk';
 
 import { HaAirQualityInfo, HaBatteryInfo } from './cameraSensors.js';
 import { entityDevice } from './devices.js';
@@ -25,6 +25,8 @@ export interface DeviceSensorKind {
   create(nativeId: string, name: string): PartSensor;
 }
 
+export type PurifierPart = AirPurifierProperty.FilterLife | AirPurifierProperty.FilterChange | AirPurifierProperty.ChildLock;
+
 const AIR_QUALITY_CLASSES: Record<string, AirQualityReading> = {
   aqi: AirQualityProperty.Aqi,
   pm25: AirQualityProperty.Pm25,
@@ -32,6 +34,16 @@ const AIR_QUALITY_CLASSES: Record<string, AirQualityReading> = {
   volatile_organic_compounds: AirQualityProperty.Voc,
   nitrogen_dioxide: AirQualityProperty.No2,
 };
+
+const PURIFIER_PARTS: [domain: string, name: string, part: PurifierPart][] = [
+  ['sensor', 'filter_life', AirPurifierProperty.FilterLife],
+  ['sensor', 'filter_condition', AirPurifierProperty.FilterLife],
+  ['binary_sensor', 'filter', AirPurifierProperty.FilterChange],
+  ['switch', 'child_lock', AirPurifierProperty.ChildLock],
+];
+
+// a HEPA and a carbon filter each report a life
+export const PURIFIER_PARTS_KIND = { partOf: purifierPart, repeatable: [AirPurifierProperty.FilterLife] };
 
 export const DEVICE_SENSOR_KINDS: readonly DeviceSensorKind[] = [
   {
@@ -102,8 +114,9 @@ export function parseDeviceSensorId(nativeId: string, type: SensorType): { kind:
   return kind && nativeId.startsWith(prefix) ? { kind, deviceId: nativeId.slice(prefix.length) } : undefined;
 }
 
-export function isDeviceSensorState(registry: Registry | undefined, state: HaState): boolean {
-  return registry !== undefined && DEVICE_SENSOR_KINDS.some((kind) => kind.partOf(registry, state) !== undefined);
+export function isDevicePartState(registry: Registry | undefined, state: HaState): boolean {
+  if (!registry) return false;
+  return DEVICE_SENSOR_KINDS.some((kind) => kind.partOf(registry, state) !== undefined) || purifierPart(registry, state) !== undefined;
 }
 
 export function partDevices(kind: DeviceSensorKind, registry: Registry, states: Iterable<HaState>): Set<string> {
@@ -115,12 +128,17 @@ export function partDevices(kind: DeviceSensorKind, registry: Registry, states: 
   return deviceIds;
 }
 
-export function deviceSensorEntities(kind: DeviceSensorKind, registry: Registry, states: Iterable<HaState>, deviceId: string): Map<string, string> {
-  const entities = new Map<string, string>();
+export function deviceSensorEntities<T extends string>(
+  kind: { partOf(registry: Registry, state: HaState): T | undefined; repeatable?: readonly T[] },
+  registry: Registry,
+  states: Iterable<HaState>,
+  deviceId: string,
+): Map<string, T> {
+  const entities = new Map<string, T>();
   for (const state of states) {
     const part = registry.byEntityId.get(state.entity_id)?.device_id === deviceId ? kind.partOf(registry, state) : undefined;
     // one entity per part, a second one for the same reading stays out
-    if (part && ![...entities.values()].includes(part)) entities.set(state.entity_id, part);
+    if (part && (kind.repeatable?.includes(part) || ![...entities.values()].includes(part))) entities.set(state.entity_id, part);
   }
   return entities;
 }
@@ -132,6 +150,27 @@ export function deviceSensorDevice(kind: DeviceSensorKind, registry: Registry, e
 
 export function anchorEntity(kind: DeviceSensorKind, entities: Map<string, string>): string | undefined {
   return kind.anchors.map((part) => [...entities].find(([, candidate]) => candidate === part)?.[0]).find(Boolean);
+}
+
+export function purifierDevices(registry: Registry, states: Iterable<HaState>): Set<string> {
+  const fans = new Set<string>();
+  const filters = new Set<string>();
+  for (const state of states) {
+    const deviceId = registry.byEntityId.get(state.entity_id)?.device_id;
+    if (!deviceId) continue;
+    if (state.entity_id.startsWith('fan.')) fans.add(deviceId);
+    if (purifierPart(registry, state) === AirPurifierProperty.FilterLife) filters.add(deviceId);
+  }
+  return new Set([...fans].filter((deviceId) => filters.has(deviceId)));
+}
+
+export function purifierPart(registry: Registry, state: HaState): PurifierPart | undefined {
+  const entry = registry.byEntityId.get(state.entity_id);
+  if (!entry?.device_id) return undefined;
+  const key = entry.translation_key ?? '';
+  const part = PURIFIER_PARTS.find(([domain, name]) => domainOf(entry) === domain && (key.includes(name) || entry.entity_id.includes(name)))?.[2];
+  // Tradfri counts the filter life in hours, Xiaomi has a second one in days
+  return part === AirPurifierProperty.FilterLife && entityUnit(state) !== '%' ? undefined : part;
 }
 
 function batteryPart(registry: Registry, state: HaState): string | undefined {
