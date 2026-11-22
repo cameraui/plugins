@@ -13,11 +13,13 @@ import type {
   Disposable,
   DoorbellTriggerLike,
   HumidifierControlLike,
+  LawnMowerControlLike,
   LightControlLike,
   LoggerService,
   MotionSensorLike,
   SirenControlLike,
   ThermostatControlLike,
+  VacuumControlLike,
   ValveControlLike,
   VideoStreamInfo,
   WaterHeaterControlLike,
@@ -185,6 +187,10 @@ export function isHumidifierControl(obj: any): obj is HumidifierControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Humidifier;
 }
 
+export function isLawnMowerControl(obj: any): obj is LawnMowerControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.LawnMower;
+}
+
 export function isLightControl(obj: any): obj is LightControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Light;
 }
@@ -199,6 +205,10 @@ export function isSirenControl(obj: any): obj is SirenControlLike {
 
 export function isThermostatControl(obj: any): obj is ThermostatControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Thermostat;
+}
+
+export function isVacuumControl(obj: any): obj is VacuumControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Vacuum;
 }
 
 export function isValveControl(obj: any): obj is ValveControlLike {

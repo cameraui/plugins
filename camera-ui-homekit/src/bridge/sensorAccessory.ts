@@ -32,6 +32,8 @@ import {
   HumidifierProperty,
   HumidityProperty,
   IlluminanceProperty,
+  LawnMowerActivity,
+  LawnMowerCommand,
   LeakProperty,
   LightCapability,
   LightColorMode,
@@ -57,6 +59,9 @@ import {
   ThermostatMode,
   ThermostatProperty,
   UnitSystem,
+  VacuumActivity,
+  VacuumCommand,
+  VacuumProperty,
   ValveCapability,
   ValveKind,
   ValveProperty,
@@ -74,8 +79,10 @@ import {
   isBatteryInfo,
   isCoverControl,
   isHumidifierControl,
+  isLawnMowerControl,
   isLightControl,
   isThermostatControl,
+  isVacuumControl,
   isValveControl,
   isWaterHeaterControl,
 } from '../utils/utils.js';
@@ -86,6 +93,7 @@ import type {
   CoverControlLike,
   Disposable,
   HumidifierControlLike,
+  LawnMowerControlLike,
   LightColor,
   LightControlLike,
   LoggerService,
@@ -93,6 +101,7 @@ import type {
   SensorPropertyChoice,
   SensorPropertySpec,
   ThermostatControlLike,
+  VacuumControlLike,
   ValveControlLike,
   WaterHeaterControlLike,
 } from '@camera.ui/sdk';
@@ -140,6 +149,7 @@ const VALVE = 'valve';
 const HUMIDIFIER = 'humidifier';
 const AIR_PURIFIER = 'air purifier';
 const WATER_HEATER = 'water heater';
+const ROBOT = 'robot';
 
 // HomeKit takes color temperatures from 140 to 500 mired
 const MIRED_MIN = 140;
@@ -162,6 +172,7 @@ type SensorService =
   | typeof HUMIDIFIER
   | typeof AIR_PURIFIER
   | typeof WATER_HEATER
+  | typeof ROBOT
   | typeof NOT_EXPORTED;
 
 interface Range {
@@ -176,6 +187,14 @@ interface HumidifierKindMapping {
   workingState: number;
   threshold: HAPCharacteristicConstructor;
   category: Categories;
+}
+
+type RobotControlLike = VacuumControlLike | LawnMowerControlLike;
+
+interface RobotMapping {
+  working: string;
+  on: string[];
+  off: string[];
 }
 
 export interface IrrigationZone {
@@ -254,6 +273,11 @@ const LOCK_STATES: Partial<Record<LockState, number>> = {
   [LockState.Secured]: Characteristic.LockCurrentState.SECURED,
   [LockState.Unsecured]: Characteristic.LockCurrentState.UNSECURED,
   [LockState.Jammed]: Characteristic.LockCurrentState.JAMMED,
+};
+
+const ROBOTS: Record<RobotControlLike['type'], RobotMapping> = {
+  [SensorType.Vacuum]: { working: VacuumActivity.Cleaning, on: [VacuumCommand.Start], off: [VacuumCommand.Dock, VacuumCommand.Stop, VacuumCommand.Pause] },
+  [SensorType.LawnMower]: { working: LawnMowerActivity.Mowing, on: [LawnMowerCommand.Start], off: [LawnMowerCommand.Dock, LawnMowerCommand.Pause] },
 };
 
 const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
@@ -671,6 +695,8 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Humidifier]: HUMIDIFIER,
   [SensorType.AirPurifier]: AIR_PURIFIER,
   [SensorType.WaterHeater]: WATER_HEATER,
+  [SensorType.Vacuum]: ROBOT,
+  [SensorType.LawnMower]: ROBOT,
   [SensorType.Battery]: BATTERY,
 };
 
@@ -690,7 +716,7 @@ export function isBridgeable(sensor: SensorLike): boolean {
 export function sensorCategory(sensor: SensorLike): Categories {
   const spec = serviceSpec(sensor);
   if (spec === LIGHT) return Categories.LIGHTBULB;
-  if (spec === DISPLAY) return Categories.SWITCH;
+  if (spec === DISPLAY || spec === ROBOT) return Categories.SWITCH;
   if (isCoverControl(sensor)) return coverService(sensor).category;
   if (isValveControl(sensor)) return isIrrigation(sensor) ? Categories.SPRINKLER : Categories.FAUCET;
   if (spec === THERMOSTAT) return Categories.THERMOSTAT;
@@ -732,6 +758,9 @@ export function addSensorServices(
   }
   if (isWaterHeaterControl(sensor)) {
     return bindWaterHeaterService(accessory, sensor, name, subtype, logger, unitSystem);
+  }
+  if (isVacuumControl(sensor) || isLawnMowerControl(sensor)) {
+    return bindRobotService(accessory, sensor, name, subtype, logger);
   }
 
   const spec = serviceSpec(sensor);
@@ -1772,6 +1801,61 @@ function bindWaterHeaterService(
   narrow(sensor.propertySpecs);
 
   const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onPropertySpecsChanged.subscribe(narrow)];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
+}
+
+function robotCommand(sensor: RobotControlLike, specs: Readonly<Record<string, SensorPropertySpec>>, on: boolean): string | undefined {
+  const robot = ROBOTS[sensor.type];
+  const offered = Object.values(propertySpec(sensor.type, specs, VacuumProperty.Command)?.values ?? {});
+  return (on ? robot.on : robot.off).find((command) => offered.includes(command));
+}
+
+function bindRobotService(accessory: Accessory, sensor: RobotControlLike, name: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
+  const service = accessory.addService(Service.Switch, name, subtype);
+  const on = service.getCharacteristic(Characteristic.On);
+  const onPerms = on.props.perms;
+
+  const show = (): void => {
+    on.updateValue(sensor.getValue(VacuumProperty.Activity) === ROBOTS[sensor.type].working);
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    // without any command Home only shows whether it works
+    const command = robotCommand(sensor, specs, true) ?? robotCommand(sensor, specs, false);
+    on.setProps({ perms: command ? onPerms : [Perms.NOTIFY, Perms.PAIRED_READ] });
+  };
+
+  on.onSet(async (value: CharacteristicValue) => {
+    const command = robotCommand(sensor, sensor.propertySpecs, Boolean(value));
+    if (command) {
+      await sensor.updateValue(VacuumProperty.Command, command);
+      return;
+    }
+    // hap stores the written value after this returns
+    setTimeout(show, 0);
+  }).on('change', (change) => {
+    if (change.oldValue !== change.newValue) {
+      logger.debug(`robot ${name} changed to`, change.newValue);
+    }
+  });
+
+  narrow(sensor.propertySpecs);
+  show();
+
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(({ property }) => {
+      // the command reads empty again right after, only the activity moves the switch
+      if (property === VacuumProperty.Activity) show();
+    }),
+    sensor.onPropertySpecsChanged.subscribe(narrow),
+  ];
 
   return {
     services: [service],
