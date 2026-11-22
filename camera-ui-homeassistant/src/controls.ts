@@ -30,6 +30,12 @@ import {
   LockControl,
   LockProperty,
   LockState,
+  MediaPlayerCapability,
+  MediaPlayerCommand,
+  MediaPlayerControl,
+  MediaPlayerKind,
+  MediaPlayerProperty,
+  MediaPlayerState,
   OutletControl,
   OutletProperty,
   SceneControl,
@@ -84,6 +90,7 @@ export type ControlKind =
   | 'waterHeater'
   | 'vacuum'
   | 'lawnMower'
+  | 'mediaPlayer'
   | 'securitySystem'
   | 'switch'
   | 'outlet'
@@ -100,7 +107,7 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
 
-// the EntityFeature bits of Home Assistant's cover, climate, fan, valve, humidifier, water heater, vacuum and lawn mower
+// the EntityFeature bits of Home Assistant's cover, climate, fan, valve, humidifier, water heater, vacuum, lawn mower and media player
 const COVER_FEATURES: [number, CoverCapability][] = [
   [4, CoverCapability.Position],
   [8, CoverCapability.Stop],
@@ -149,6 +156,22 @@ const LAWN_MOWER_COMMANDS: [number, LawnMowerCommand][] = [
   [4, LawnMowerCommand.Dock],
 ];
 
+const MEDIA_PLAYER_FEATURES: [number, MediaPlayerCapability][] = [
+  // turning on and off are two features, a toggle needs both
+  [128 | 256, MediaPlayerCapability.Power],
+  [4, MediaPlayerCapability.Volume],
+  [8, MediaPlayerCapability.Mute],
+  [2048, MediaPlayerCapability.Source],
+];
+
+const MEDIA_PLAYER_COMMANDS: [number, MediaPlayerCommand][] = [
+  [16384, MediaPlayerCommand.Play],
+  [1, MediaPlayerCommand.Pause],
+  [4096, MediaPlayerCommand.Stop],
+  [32, MediaPlayerCommand.Next],
+  [16, MediaPlayerCommand.Previous],
+];
+
 const HA_COVER_STATES: Record<string, CoverState> = {
   open: CoverState.Open,
   opening: CoverState.Opening,
@@ -161,6 +184,16 @@ const HA_VALVE_STATES: Record<string, ValveState> = {
   opening: ValveState.Opening,
   closing: ValveState.Closing,
   closed: ValveState.Closed,
+};
+
+const HA_MEDIA_PLAYER_STATES: Record<string, MediaPlayerState> = {
+  off: MediaPlayerState.Off,
+  standby: MediaPlayerState.Off,
+  on: MediaPlayerState.On,
+  idle: MediaPlayerState.Idle,
+  playing: MediaPlayerState.Playing,
+  paused: MediaPlayerState.Paused,
+  buffering: MediaPlayerState.Buffering,
 };
 
 const CLIMATE_TEMPERATURES: [attribute: string, property: ThermostatProperty][] = [
@@ -658,7 +691,7 @@ export class HaVacuumControl extends VacuumControl {
   }
 
   private offerFeatures({ supported_features: features = 0, fan_speed_list: speeds }: HaStateAttributes): void {
-    this.setPropertySpec(VacuumProperty.Command, enumValues(supported(features, VACUUM_COMMANDS)));
+    this.setPropertySpec(VacuumProperty.Command, { values: supported(features, VACUUM_COMMANDS) });
     const fanSpeeds = Array.isArray(speeds) ? speeds.map(String) : [];
     const capabilities = fanSpeeds.length ? supported(features, VACUUM_FEATURES) : [];
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
@@ -680,7 +713,7 @@ export class HaLawnMowerControl extends LawnMowerControl {
   }
 
   apply({ state, attributes }: HaState): void {
-    this.setPropertySpec(LawnMowerProperty.Command, enumValues(supported(attributes.supported_features ?? 0, LAWN_MOWER_COMMANDS)));
+    this.setPropertySpec(LawnMowerProperty.Command, { values: supported(attributes.supported_features ?? 0, LAWN_MOWER_COMMANDS) });
     if (isLawnMowerActivity(state)) this.setActivity(state);
   }
 
@@ -697,6 +730,99 @@ export class HaLawnMowerControl extends LawnMowerControl {
   override async dock(): Promise<void> {
     await this.command(LAWN_MOWER_COMMAND, LawnMowerCommand.Dock);
     await super.dock();
+  }
+}
+
+export class HaMediaPlayerControl extends MediaPlayerControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state, attributes }: HaState): void {
+    this.offerFeatures(attributes);
+    const playerState = HA_MEDIA_PLAYER_STATES[state];
+    if (playerState) this.setState(playerState);
+    const { volume_level: volume, is_volume_muted: muted, source, media_title: title, media_artist: artist } = attributes;
+    // an off player reports none of these, volume, mute and source keep their last value
+    const partial: Record<string, unknown> = {};
+    if (typeof volume === 'number') partial[MediaPlayerProperty.Volume] = Math.round(volume * 100);
+    if (typeof muted === 'boolean') partial[MediaPlayerProperty.Muted] = muted;
+    if (typeof source === 'string') partial[MediaPlayerProperty.Source] = source;
+    this.writeStates(partial);
+    // an empty string clears what played, undefined would keep it
+    this.setNowPlaying(typeof title === 'string' ? title : '', typeof artist === 'string' ? artist : '');
+  }
+
+  override async setOn(): Promise<void> {
+    await this.command(MEDIA_PLAYER_ON, true);
+    await super.setOn();
+  }
+
+  override async setOff(): Promise<void> {
+    await this.command(MEDIA_PLAYER_ON, false);
+    await super.setOff();
+  }
+
+  override async play(): Promise<void> {
+    await this.command(MEDIA_PLAYER_COMMAND, MediaPlayerCommand.Play);
+    await super.play();
+  }
+
+  override async pause(): Promise<void> {
+    await this.command(MEDIA_PLAYER_COMMAND, MediaPlayerCommand.Pause);
+    await super.pause();
+  }
+
+  override async stop(): Promise<void> {
+    await this.command(MEDIA_PLAYER_COMMAND, MediaPlayerCommand.Stop);
+    await super.stop();
+  }
+
+  override async next(): Promise<void> {
+    await this.command(MEDIA_PLAYER_COMMAND, MediaPlayerCommand.Next);
+    await super.next();
+  }
+
+  override async previous(): Promise<void> {
+    await this.command(MEDIA_PLAYER_COMMAND, MediaPlayerCommand.Previous);
+    await super.previous();
+  }
+
+  override async setVolume(volume: number): Promise<void> {
+    await this.command(MEDIA_PLAYER_VOLUME, volume);
+    await super.setVolume(volume);
+  }
+
+  override async setMuted(muted: boolean): Promise<void> {
+    await this.command(MEDIA_PLAYER_MUTED, muted);
+    await super.setMuted(muted);
+  }
+
+  override async setSource(value: string): Promise<void> {
+    await this.command(MEDIA_PLAYER_SOURCE, value);
+    await super.setSource(value);
+  }
+
+  private offerFeatures({ supported_features: features = 0, source_list: list, device_class: deviceClass }: HaStateAttributes): void {
+    this.setPropertySpec(MediaPlayerProperty.Command, { values: supported(features, MEDIA_PLAYER_COMMANDS) });
+    const sources = Array.isArray(list) ? list.map(String) : [];
+    const capabilities = [
+      ...supported(features, MEDIA_PLAYER_FEATURES).filter((capability) => capability !== MediaPlayerCapability.Source || sources.length > 0),
+      MediaPlayerCapability.NowPlaying,
+    ];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    // the list holds the names Home Assistant shows
+    this.setPropertySpec(MediaPlayerProperty.Source, capabilities.includes(MediaPlayerCapability.Source) ? choices(sources, (name) => name) : undefined);
+    const kind = Object.values(MediaPlayerKind).find((value) => value === deviceClass);
+    if (kind && kind !== this.kind) this.setKind(kind);
   }
 }
 
@@ -830,6 +956,7 @@ export type HaControl =
   | HaWaterHeaterControl
   | HaVacuumControl
   | HaLawnMowerControl
+  | HaMediaPlayerControl
   | HaSecuritySystem
   | HaSwitchControl
   | HaOutletControl
@@ -851,6 +978,7 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'water_heater') return 'waterHeater';
   if (domain === 'vacuum') return 'vacuum';
   if (domain === 'lawn_mower') return 'lawnMower';
+  if (domain === 'media_player') return 'mediaPlayer';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -928,6 +1056,10 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
       if (control instanceof HaLawnMowerControl) control.apply(state);
       break;
     }
+    case 'mediaPlayer': {
+      if (control instanceof HaMediaPlayerControl) control.apply(state);
+      break;
+    }
     case 'securitySystem': {
       const map: Record<string, SecuritySystemState> = {
         armed_home: SecuritySystemState.StayArm,
@@ -998,6 +1130,11 @@ const WATER_HEATER_AWAY: string = WaterHeaterProperty.Away;
 const VACUUM_COMMAND: string = VacuumProperty.Command;
 const VACUUM_FAN_SPEED: string = VacuumProperty.FanSpeed;
 const LAWN_MOWER_COMMAND: string = LawnMowerProperty.Command;
+const MEDIA_PLAYER_ON: string = MediaPlayerProperty.On;
+const MEDIA_PLAYER_COMMAND: string = MediaPlayerProperty.Command;
+const MEDIA_PLAYER_VOLUME: string = MediaPlayerProperty.Volume;
+const MEDIA_PLAYER_MUTED: string = MediaPlayerProperty.Muted;
+const MEDIA_PLAYER_SOURCE: string = MediaPlayerProperty.Source;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -1087,6 +1224,22 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       const service = services[value as string];
       return service ? { domain: 'lawn_mower', service, data } : undefined;
     }
+    case 'mediaPlayer': {
+      if (property === MEDIA_PLAYER_ON) return { domain: 'media_player', service: value ? 'turn_on' : 'turn_off', data };
+      if (property === MEDIA_PLAYER_VOLUME) return { domain: 'media_player', service: 'volume_set', data: { ...data, volume_level: Number(value) / 100 } };
+      if (property === MEDIA_PLAYER_MUTED) return { domain: 'media_player', service: 'volume_mute', data: { ...data, is_volume_muted: value } };
+      if (property === MEDIA_PLAYER_SOURCE) return { domain: 'media_player', service: 'select_source', data: { ...data, source: value } };
+      if (property !== MEDIA_PLAYER_COMMAND) return undefined;
+      const services: Record<string, string> = {
+        [MediaPlayerCommand.Play]: 'media_play',
+        [MediaPlayerCommand.Pause]: 'media_pause',
+        [MediaPlayerCommand.Stop]: 'media_stop',
+        [MediaPlayerCommand.Next]: 'media_next_track',
+        [MediaPlayerCommand.Previous]: 'media_previous_track',
+      };
+      const service = services[value as string];
+      return service ? { domain: 'media_player', service, data } : undefined;
+    }
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
       const services: Record<number, string> = {
@@ -1152,6 +1305,8 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaVacuumControl(name, nativeId, command);
     case 'lawnMower':
       return new HaLawnMowerControl(name, nativeId, command);
+    case 'mediaPlayer':
+      return new HaMediaPlayerControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -1235,7 +1390,7 @@ function humidifierState({ state, attributes }: HaState): Record<string, unknown
 }
 
 function supported<T>(features: number, table: [number, T][]): T[] {
-  return table.filter(([bit]) => features & bit).map(([, value]) => value);
+  return table.filter(([bits]) => (features & bits) === bits).map(([, value]) => value);
 }
 
 function isThermostatMode(value: unknown): value is ThermostatMode {
@@ -1269,8 +1424,8 @@ function humidityRange({ min_humidity: min, max_humidity: max, target_humidity_s
   return typeof step === 'number' ? { min, max, step } : { min, max };
 }
 
-function choices(values: unknown): { choices: { label: string; value: string }[] } | undefined {
-  return Array.isArray(values) ? { choices: values.map((value) => ({ label: choiceLabel(String(value)), value: String(value) })) } : undefined;
+function choices(values: unknown, label = choiceLabel): { choices: { label: string; value: string }[] } | undefined {
+  return Array.isArray(values) ? { choices: values.map((value) => ({ label: label(String(value)), value: String(value) })) } : undefined;
 }
 
 function choiceLabel(value: string): string {

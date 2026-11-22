@@ -65,6 +65,7 @@ const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   waterHeater: SensorType.WaterHeater,
   vacuum: SensorType.Vacuum,
   lawnMower: SensorType.LawnMower,
+  mediaPlayer: SensorType.MediaPlayer,
   securitySystem: SensorType.SecuritySystem,
   switch: SensorType.Switch,
   outlet: SensorType.Outlet,
