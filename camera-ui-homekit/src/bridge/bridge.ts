@@ -1,6 +1,7 @@
 import { UnitSystem } from '@camera.ui/sdk';
 import { randomBytes } from 'node:crypto';
 
+import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { filterBindAddresses, followInstance, isBatteryInfo } from '../utils/utils.js';
@@ -36,7 +37,7 @@ export class SensorBridge {
   private unitSystem = UnitSystem.Metric;
 
   private get advertiser(): MDNSAdvertiser {
-    return this.storage.values.bridgeAdvertiser.split(' (')[0] as MDNSAdvertiser;
+    return advertiserOf(this.storage.values.bridgeAdvertiser);
   }
 
   constructor(platform: HomeKit) {

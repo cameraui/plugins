@@ -16,6 +16,7 @@ import type {
   LawnMowerControlLike,
   LightControlLike,
   LoggerService,
+  MediaPlayerControlLike,
   MotionSensorLike,
   SirenControlLike,
   ThermostatControlLike,
@@ -193,6 +194,10 @@ export function isLawnMowerControl(obj: any): obj is LawnMowerControlLike {
 
 export function isLightControl(obj: any): obj is LightControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Light;
+}
+
+export function isMediaPlayerControl(obj: any): obj is MediaPlayerControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.MediaPlayer;
 }
 
 export function isMotionSensor(obj: any): obj is MotionSensorLike {

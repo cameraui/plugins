@@ -25,7 +25,7 @@ import {
   VideoCodecType,
 } from '../hap.js';
 
-import { audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
+import { advertiserOf, audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
 import * as mac from '../utils/mac.js';
 import { captureSnapshot } from '../utils/placeholder.js';
 import { filterBindAddresses, followInstance, generateValidAccessoryName, Subscribed } from '../utils/utils.js';
@@ -89,7 +89,7 @@ export class CameraAccessory extends Subscribed {
   private accessoryPort: number | undefined;
 
   private get advertiser(): MDNSAdvertiser {
-    return this.cameraStorage.values.advertiser.split(' (')[0] as MDNSAdvertiser;
+    return advertiserOf(this.cameraStorage.values.advertiser);
   }
 
   constructor(platform: HomeKit, cameraDevice: CameraDevice) {
@@ -460,7 +460,7 @@ export class CameraAccessory extends Subscribed {
         defaultValue: baseAdvertiser[0],
         enum: baseAdvertiser,
         onSet: async (newAdvertiser: any) => {
-          const advertiser = newAdvertiser.split(' (')[0] as MDNSAdvertiser;
+          const advertiser = advertiserOf(newAdvertiser);
           this.cameraLogger.log('Changing mDNS advertiser to:', advertiser);
           await this.republishAccessory();
         },

@@ -5,12 +5,20 @@ export interface PluginStorageValues {
   bridgeRepublishId: string;
   bridgeAdvertiser: string;
   bridgeDevices?: Record<string, BridgedDeviceIdentity>;
+  televisions?: Record<string, TelevisionIdentity>;
   seenInstanceId?: string;
 }
 
 export interface BridgedDeviceIdentity {
   seed: string;
   anchor?: string;
+}
+
+export interface TelevisionIdentity {
+  address: string;
+  pin: string;
+  republishId: string;
+  seenInstanceId?: string;
 }
 
 export interface CameraStorageValues {

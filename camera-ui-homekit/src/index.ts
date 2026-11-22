@@ -7,13 +7,14 @@ import { HAPStorage } from './hap.js';
 
 import { generateBridgeAddress, SensorBridge } from './bridge/bridge.js';
 import { CameraAccessory } from './camera/accessory.js';
-import { baseAdvertiser } from './constants.js';
+import { advertiserOf, baseAdvertiser } from './constants.js';
+import { TelevisionAccessory } from './television/accessory.js';
 import { PluginHapStorage } from './utils/hap-storage.js';
 import * as mac from './utils/mac.js';
-import { isBatteryInfo, isDoorbellTrigger, isLightControl, isMotionSensor, isSirenControl } from './utils/utils.js';
+import { isBatteryInfo, isDoorbellTrigger, isLightControl, isMediaPlayerControl, isMotionSensor, isSirenControl } from './utils/utils.js';
 
 import type { CameraDevice, DeviceStorage, JsonSchema, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
-import type { Accessory, MacAddress, MDNSAdvertiser } from './hap.js';
+import type { Accessory, MacAddress } from './hap.js';
 import type { PluginStorageValues } from './types.js';
 
 export default class HomeKit extends BasePlugin<PluginStorageValues> {
@@ -21,6 +22,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
 
   private readonly cameras = new Map<string, CameraDevice>();
   private accessories = new Map<string, CameraAccessory>();
+  private televisions = new Map<string, TelevisionAccessory>();
 
   private sensorBridge = new SensorBridge(this);
   private consumedSensors = new Map<string, SensorLike>();
@@ -95,14 +97,14 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
         type: 'string',
         key: 'bridgeAdvertiser',
         title: 'mDNS advertiser',
-        description: 'Backend used to announce the bridge on the network.',
+        description: 'Backend used to announce the bridge and the TVs on the network.',
         store: true,
         defaultValue: baseAdvertiser[0],
         enum: baseAdvertiser,
         onSet: async (newAdvertiser: any) => {
-          const advertiser = newAdvertiser.split(' (')[0] as MDNSAdvertiser;
+          const advertiser = advertiserOf(newAdvertiser);
           this.logger.log('Changing bridge mDNS advertiser to:', advertiser);
-          await this.sensorBridge.republish();
+          await Promise.all([this.sensorBridge.republish(), ...Array.from(this.televisions.values()).map((television) => television.republish())]);
         },
       },
       {
@@ -175,6 +177,9 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     this.routeSubscriptions.get(sensorId)?.dispose();
     this.routeSubscriptions.delete(sensorId);
     this.consumedSensors.delete(sensorId);
+    const television = this.televisions.get(sensorId);
+    this.televisions.delete(sensorId);
+    await television?.remove();
     await this.unrouteSensor(sensorId);
   }
 
@@ -188,7 +193,11 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     }
     this.routeSubscriptions.clear();
 
-    await Promise.all([this.sensorBridge.teardown(), ...Array.from(this.accessories.values()).map((accessory) => accessory.teardown())]);
+    await Promise.all([
+      this.sensorBridge.teardown(),
+      ...Array.from(this.accessories.values()).map((accessory) => accessory.teardown()),
+      ...Array.from(this.televisions.values()).map((television) => television.teardown()),
+    ]);
   }
 
   private async fetchInstanceId(): Promise<string | undefined> {
@@ -223,6 +232,15 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     }
 
     this.consumedSensors.set(sensor.id, sensor);
+
+    // a TV is an accessory of its own and ignores camera assignments
+    if (isMediaPlayerControl(sensor)) {
+      const television = new TelevisionAccessory(this, sensor);
+      this.televisions.set(sensor.id, television);
+      await television.update();
+      return;
+    }
+
     const subscriptions = [
       sensor.onAssignmentChanged.subscribe(() => {
         this.routeSensor(sensor);

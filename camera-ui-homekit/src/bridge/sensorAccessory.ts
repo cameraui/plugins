@@ -48,8 +48,8 @@ import {
   SceneProperty,
   SecuritySystemProperty,
   SecuritySystemState,
-  SensorType,
   sensorMeta,
+  SensorType,
   SirenProperty,
   SmokeProperty,
   SwitchProperty,
@@ -697,6 +697,7 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.WaterHeater]: WATER_HEATER,
   [SensorType.Vacuum]: ROBOT,
   [SensorType.LawnMower]: ROBOT,
+  [SensorType.MediaPlayer]: NOT_EXPORTED, // a TV is an accessory of its own, outside the bridge
   [SensorType.Battery]: BATTERY,
 };
 
@@ -776,6 +777,11 @@ export function displayUnits(unitSystem: UnitSystem): number {
 
 export function isIrrigation(sensor: ValveControlLike): boolean {
   return sensor.getValue(ValveProperty.Kind) === ValveKind.Irrigation;
+}
+
+export function propertySpec(type: string, specs: Readonly<Record<string, SensorPropertySpec>>, property: string): SensorPropertySpec | undefined {
+  // the host sends only the specs a device narrows
+  return specs[property] ?? sensorMeta(type)?.properties[property];
 }
 
 export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone[], name: string, logger: LoggerService): SensorServiceBinding {
@@ -1713,11 +1719,6 @@ function bindAirPurifierService(
       services.forEach((item) => item.removeAllListeners());
     },
   };
-}
-
-function propertySpec(type: string, specs: Readonly<Record<string, SensorPropertySpec>>, property: string): SensorPropertySpec | undefined {
-  // the host sends only the specs a device narrows
-  return specs[property] ?? sensorMeta(type)?.properties[property];
 }
 
 function waterHeaterModes(specs: Readonly<Record<string, SensorPropertySpec>>): WaterHeaterMode[] {

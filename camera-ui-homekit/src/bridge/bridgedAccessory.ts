@@ -2,7 +2,7 @@ import { Accessory, AccessoryEventTypes, Categories, Characteristic, Service } f
 import { generateValidAccessoryName, isBatteryInfo, isValveControl } from '../utils/utils.js';
 import { addSensorServices, bindIrrigationSystem, displayUnits, isIrrigation, sensorCategory } from './sensorAccessory.js';
 
-import type { LoggerService, SensorDevice, SensorLike, UnitSystem } from '@camera.ui/sdk';
+import type { LoggerService, SensorLike, UnitSystem } from '@camera.ui/sdk';
 import type { IrrigationZone, SensorServiceBinding } from './sensorAccessory.js';
 
 export class BridgedAccessory {
@@ -71,7 +71,7 @@ export class BridgedAccessory {
     const name = accessoryName(main);
 
     this.accessory.displayName = name;
-    this.applyInformation(name, main, device);
+    applyInformation(this.accessory, name, main);
 
     let mainService: Service | undefined;
     const zones: IrrigationZone[] = [];
@@ -122,22 +122,23 @@ export class BridgedAccessory {
       this.accessory.removeService(label);
     }
   }
-
-  private applyInformation(name: string, main: SensorLike, device: SensorDevice | undefined): void {
-    const information = this.accessory.getService(Service.AccessoryInformation);
-    information?.setCharacteristic(Characteristic.Name, name);
-    information?.setCharacteristic(Characteristic.ConfiguredName, name);
-    information?.setCharacteristic(Characteristic.Manufacturer, device?.manufacturer ?? 'camera.ui');
-    information?.setCharacteristic(Characteristic.Model, device?.model ?? main.type);
-    information?.setCharacteristic(Characteristic.SerialNumber, device ? (device.serialNumber ?? device.id) : main.id);
-
-    const firmware = device?.firmware?.match(/\d+(?:\.\d+){0,2}/)?.[0];
-    if (firmware) {
-      information?.setCharacteristic(Characteristic.FirmwareRevision, firmware);
-    }
-  }
 }
 
-function accessoryName(sensor: SensorLike): string {
+export function accessoryName(sensor: SensorLike): string {
   return generateValidAccessoryName(sensor.deviceInfo?.name ?? (sensor.displayName || sensor.name));
+}
+
+export function applyInformation(accessory: Accessory, name: string, sensor: SensorLike): void {
+  const device = sensor.deviceInfo;
+  const information = accessory.getService(Service.AccessoryInformation);
+  information?.setCharacteristic(Characteristic.Name, name);
+  information?.setCharacteristic(Characteristic.ConfiguredName, name);
+  information?.setCharacteristic(Characteristic.Manufacturer, device?.manufacturer ?? 'camera.ui');
+  information?.setCharacteristic(Characteristic.Model, device?.model ?? sensor.type);
+  information?.setCharacteristic(Characteristic.SerialNumber, device ? (device.serialNumber ?? device.id) : sensor.id);
+
+  const firmware = device?.firmware?.match(/\d+(?:\.\d+){0,2}/)?.[0];
+  if (firmware) {
+    information?.setCharacteristic(Characteristic.FirmwareRevision, firmware);
+  }
 }

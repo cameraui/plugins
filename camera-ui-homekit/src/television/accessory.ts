@@ -1,0 +1,284 @@
+import { MediaPlayerKind, MediaPlayerProperty } from '@camera.ui/sdk';
+import { randomBytes } from 'node:crypto';
+
+import { accessoryName, applyInformation } from '../bridge/bridgedAccessory.js';
+import { advertiserOf } from '../constants.js';
+import { Accessory, AccessoryEventTypes, Categories, uuid } from '../hap.js';
+import * as mac from '../utils/mac.js';
+import { filterBindAddresses } from '../utils/utils.js';
+import { TelevisionServices } from './services.js';
+
+import type { DeviceStorage, Disposable, JsonSchema, LoggerService, MediaPlayerControlLike, PluginAPI } from '@camera.ui/sdk';
+import type { MacAddress, MDNSAdvertiser } from '../hap.js';
+import type HomeKit from '../index.js';
+import type { PluginStorageValues, TelevisionIdentity } from '../types.js';
+
+const TV_KINDS = [MediaPlayerKind.Tv, MediaPlayerKind.Projector];
+
+export class TelevisionAccessory {
+  private api: PluginAPI;
+  private logger: LoggerService;
+  private storage: DeviceStorage<PluginStorageValues>;
+  private publishedExternalAccessories: Map<MacAddress, Accessory>;
+  private instanceId: Promise<string | undefined>;
+
+  private accessory?: Accessory;
+  private services?: TelevisionServices;
+  private address?: MacAddress;
+  private port?: number;
+  private active = false;
+  private published = false;
+  private group?: string;
+  private queue = Promise.resolve();
+  private subscriptions: Disposable[];
+
+  constructor(
+    platform: HomeKit,
+    private player: MediaPlayerControlLike,
+  ) {
+    this.api = platform.api;
+    this.logger = platform.logger;
+    this.storage = platform.storage;
+    this.publishedExternalAccessories = platform.publishedExternalAccessories;
+    this.instanceId = platform.instanceId();
+
+    this.subscriptions = [
+      player.onPropertyChanged.subscribe(({ property }) => {
+        if (property === MediaPlayerProperty.Kind) this.update();
+      }),
+      player.onDeviceInfoChanged.subscribe(() => {
+        this.run(() => this.updateDevice());
+      }),
+    ];
+  }
+
+  public update(): Promise<void> {
+    return this.run(() => this.follow());
+  }
+
+  public republish(): Promise<void> {
+    return this.run(async () => {
+      if (!this.active) return;
+      await this.unpublish();
+      await this.publish(true);
+    });
+  }
+
+  public remove(): Promise<void> {
+    this.unsubscribe();
+    return this.run(() => this.drop());
+  }
+
+  public teardown(): Promise<void> {
+    this.unsubscribe();
+    return this.run(async () => {
+      if (this.published) this.logger.log(`Stopping TV ${this.name}...`);
+      await this.unpublish();
+    });
+  }
+
+  private get name(): string {
+    return accessoryName(this.player);
+  }
+
+  private get advertiser(): MDNSAdvertiser {
+    return advertiserOf(this.storage.values.bridgeAdvertiser);
+  }
+
+  private run(task: () => Promise<void>): Promise<void> {
+    this.queue = this.queue.then(task).catch((error: unknown) => this.logger.error(`Could not update the TV ${this.name}`, error));
+    return this.queue;
+  }
+
+  private unsubscribe(): void {
+    this.subscriptions.forEach((subscription) => subscription.dispose());
+  }
+
+  private async follow(): Promise<void> {
+    const kind = this.player.getValue(MediaPlayerProperty.Kind);
+    const tv = kind !== undefined && TV_KINDS.includes(kind);
+    if (tv === this.active) return;
+
+    if (!tv) {
+      await this.drop();
+      return;
+    }
+
+    this.active = true;
+    this.group = this.name;
+    for (const schema of this.settings()) await this.storage.addSchema(schema);
+    await this.publish();
+  }
+
+  private async drop(): Promise<void> {
+    if (!this.active) return;
+    this.active = false;
+
+    this.logger.log(`Removing TV ${this.name}...`);
+    await this.forget();
+    for (const { key } of this.settings()) await this.storage.removeSchema(key);
+  }
+
+  private async resetPairing(): Promise<void> {
+    if (!this.active) return;
+
+    this.logger.log(`Reset pairing of TV ${this.name}...`);
+    await this.forget();
+    await this.publish();
+  }
+
+  private async forget(): Promise<void> {
+    await this.unpublish();
+    const identity = this.identity();
+    if (identity) Accessory.cleanupAccessoryData(identity.address);
+    await this.saveIdentity(undefined);
+    this.port = undefined;
+  }
+
+  private async updateDevice(): Promise<void> {
+    if (!this.active) return;
+
+    const name = this.name;
+    if (this.accessory) applyInformation(this.accessory, name, this.player);
+    this.services?.rename(name);
+    if (name === this.group) return;
+
+    this.group = name;
+    for (const schema of this.settings()) await this.storage.changeSchema(schema.key, schema);
+  }
+
+  private async publish(republish?: boolean): Promise<void> {
+    try {
+      const identity = await this.settleIdentity();
+      if (this.publishedExternalAccessories.has(identity.address)) {
+        throw new Error(`TV ${this.name} experienced an address collision.`);
+      }
+
+      this.logger.log(`${republish ? 'Republishing' : 'Publishing'} TV ${this.name} (${this.advertiser})`);
+      const accessory = this.setupAccessory(identity);
+      accessory.on(AccessoryEventTypes.LISTENING, (port: number) => {
+        this.port = port;
+        this.logger.debug(`TV ${this.name} is running on port ${port}`);
+        this.logger.log(`Please add the TV ${this.name} manually in Home app. Setup Code: ${identity.pin}`);
+      });
+
+      const addresses = filterBindAddresses(await this.api.coreManager.getServerAddresses(), this.logger);
+      await accessory.publish({
+        username: identity.address,
+        pincode: identity.pin,
+        category: Categories.TELEVISION,
+        port: this.port,
+        bind: addresses.length ? addresses : ['0.0.0.0'],
+        addIdentifyingMaterial: true,
+        advertiser: this.advertiser,
+      });
+
+      this.publishedExternalAccessories.set(identity.address, accessory);
+      this.address = identity.address;
+      this.published = true;
+    } catch (error) {
+      this.logger.error(`Error publishing TV ${this.name}`, error);
+      // keep the pairing
+      await this.unpublish();
+    }
+  }
+
+  private async unpublish(): Promise<void> {
+    const accessory = this.accessory;
+    if (!accessory) return;
+
+    this.published = false;
+    try {
+      await accessory.unpublish();
+    } finally {
+      this.services?.dispose();
+      this.services = undefined;
+      accessory.removeAllListeners();
+      this.accessory = undefined;
+      if (this.address && this.publishedExternalAccessories.get(this.address) === accessory) {
+        this.publishedExternalAccessories.delete(this.address);
+      }
+    }
+  }
+
+  private setupAccessory(identity: TelevisionIdentity): Accessory {
+    const accessory = new Accessory(this.name, uuid.generate(`${identity.republishId}-${this.player.id}`));
+    accessory.category = Categories.TELEVISION;
+    accessory.on(AccessoryEventTypes.IDENTIFY, () => this.logger.debug(`TV ${this.name} identified!`));
+    applyInformation(accessory, this.name, this.player);
+
+    this.services = new TelevisionServices(accessory, this.player, this.name, this.logger);
+    this.accessory = accessory;
+    return accessory;
+  }
+
+  private async settleIdentity(): Promise<TelevisionIdentity> {
+    const instanceId = await this.instanceId;
+    const stored = this.identity();
+    if (stored && (!instanceId || stored.seenInstanceId === instanceId)) {
+      return stored;
+    }
+
+    if (stored?.seenInstanceId) {
+      Accessory.cleanupAccessoryData(stored.address);
+      this.logger.attention(`camera.ui runs on a copy of another server, so the TV ${this.name} has a new identity. Pair it again in the Home app.`);
+    }
+
+    const identity = stored && !stored.seenInstanceId ? { ...stored, seenInstanceId: instanceId } : createIdentity(this.player.id, instanceId);
+    await this.saveIdentity(identity);
+    return identity;
+  }
+
+  private identity(): TelevisionIdentity | undefined {
+    return this.storage.values.televisions?.[this.player.id];
+  }
+
+  private async saveIdentity(identity: TelevisionIdentity | undefined): Promise<void> {
+    const { [this.player.id]: _previous, ...others } = this.storage.values.televisions ?? {};
+    await this.storage.setInternalValue('televisions', identity ? { ...others, [this.player.id]: identity } : others);
+  }
+
+  private settings(): JsonSchema[] {
+    const key = (field: string) => `tv-${this.player.id}-${field}`;
+    const group = this.name;
+    return [
+      {
+        type: 'string',
+        key: key('qrCode'),
+        title: 'QR Code',
+        description: 'Scan in the Home app to pair the TV.',
+        format: 'qrCode',
+        group,
+        readonly: true,
+        onGet: async () => {
+          return this.published ? (this.accessory?.setupURI() ?? '') : '';
+        },
+      },
+      {
+        type: 'string',
+        key: key('pin'),
+        title: 'PIN',
+        description: 'Manual pairing code for the Home app.',
+        group,
+        readonly: true,
+        onGet: async () => {
+          return this.identity()?.pin ?? '';
+        },
+      },
+      {
+        type: 'button',
+        key: key('reset'),
+        title: 'Reset Pairing',
+        description: 'Unpair and generate a new pairing code.',
+        group,
+        color: 'danger',
+        onSet: () => this.run(() => this.resetPairing()),
+      },
+    ];
+  }
+}
+
+function createIdentity(sensorId: string, seenInstanceId: string | undefined): TelevisionIdentity {
+  const republishId = randomBytes(8).toString('hex');
+  return { address: mac.generate(`${republishId}-${sensorId}`), pin: mac.randomPinCode(), republishId, seenInstanceId };
+}
