@@ -70,7 +70,8 @@ import {
   WaterHeaterProperty,
 } from '@camera.ui/sdk';
 
-import { fromStoredUnit, inStoredUnit } from './mapping.js';
+import { filterMinutes } from './deviceSensors.js';
+import { entityUnit, fromStoredUnit, inStoredUnit } from './mapping.js';
 import { importOptions } from './types.js';
 
 import type { LightColor, PropertySpecOverride } from '@camera.ui/sdk';
@@ -138,6 +139,8 @@ const PURIFIER_FEATURES: [number, AirPurifierCapability][] = [
 ];
 
 const WATER_HEATER_FEATURES: [number, WaterHeaterCapability][] = [[4, WaterHeaterCapability.Away]];
+
+const WATER_HEATER_ON_OFF = 8;
 
 const VACUUM_FEATURES: [number, VacuumCapability][] = [[32, VacuumCapability.FanSpeed]];
 
@@ -497,7 +500,7 @@ export class HaAirPurifierControl extends AirPurifierControl {
   private featureCapabilities: AirPurifierCapability[] = [];
   private autoPreset?: string;
   private presets: string[] = [];
-  private filterLives = new Map<string, number>();
+  private filterReadings = new Map<string, number>();
   private haSpeed?: number;
 
   constructor(
@@ -518,7 +521,7 @@ export class HaAirPurifierControl extends AirPurifierControl {
 
   follow(parts: Map<string, PurifierPart>): void {
     this.parts = parts;
-    for (const entityId of this.filterLives.keys()) if (!parts.has(entityId)) this.filterLives.delete(entityId);
+    for (const entityId of this.filterReadings.keys()) if (!parts.has(entityId)) this.filterReadings.delete(entityId);
     this.offerCapabilities();
   }
 
@@ -544,18 +547,16 @@ export class HaAirPurifierControl extends AirPurifierControl {
   applyPart(entityId: string, state: HaState | undefined): void {
     const part = this.parts.get(entityId);
     if (!part || !state || state.state === 'unavailable' || state.state === 'unknown') return;
-    if (part !== AirPurifierProperty.FilterLife) {
+    if (part === AirPurifierProperty.FilterChange || part === AirPurifierProperty.ChildLock) {
       this.writeStates({ [part]: state.state === 'on' });
       return;
     }
-    const life = Number(state.state);
-    if (!Number.isFinite(life)) return;
-    // with a HEPA and a carbon filter the one that runs out first counts
-    this.filterLives.set(entityId, life);
-    const lowest = Math.min(...this.filterLives.values());
-    this.setFilterLife(lowest);
-    // purifier apps ask for a new filter at about 10 % life left
-    if (!this.partEntity(AirPurifierProperty.FilterChange)) this.setFilterChange(lowest <= 10);
+    const value = Number(state.state);
+    // run time and total can come in different units, the life left only counts down to zero
+    const reading = part === 'filterRunTime' || part === 'filterLifeTime' ? filterMinutes(value, entityUnit(state)) : value;
+    if (reading === undefined || !Number.isFinite(reading)) return;
+    this.filterReadings.set(entityId, reading);
+    this.showFilter();
   }
 
   override async updateValue(property: string, value: unknown): Promise<void> {
@@ -579,9 +580,33 @@ export class HaAirPurifierControl extends AirPurifierControl {
       ...this.featureCapabilities,
       ...(this.autoPreset ? [AirPurifierCapability.Auto] : []),
       ...(this.partEntity(AirPurifierProperty.ChildLock) ? [AirPurifierCapability.ChildLock] : []),
-      ...(this.partEntity(AirPurifierProperty.FilterLife) ? [AirPurifierCapability.Filter] : []),
+      ...(this.reportsFilter() ? [AirPurifierCapability.Filter] : []),
     ];
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+  }
+
+  private showFilter(): void {
+    const lives = this.readings(AirPurifierProperty.FilterLife);
+    const [runTime] = this.readings('filterRunTime');
+    const [lifeTime] = this.readings('filterLifeTime');
+    if (runTime !== undefined && lifeTime) lives.push(100 - (runTime / lifeTime) * 100);
+    // with a HEPA and a carbon filter the one that runs out first counts
+    const lowest = lives.length ? Math.min(...lives) : undefined;
+    if (lowest !== undefined) this.setFilterLife(lowest);
+    if (this.partEntity(AirPurifierProperty.FilterChange)) return;
+    const timeLeft = this.readings('filterTimeLeft');
+    // purifier apps ask for a new filter at about 10 % life left
+    if (lowest !== undefined) this.setFilterChange(lowest <= 10);
+    else if (timeLeft.length) this.setFilterChange(Math.min(...timeLeft) <= 0);
+  }
+
+  private reportsFilter(): boolean {
+    const has = (part: PurifierPart) => this.partEntity(part) !== undefined;
+    return has(AirPurifierProperty.FilterLife) || has(AirPurifierProperty.FilterChange) || has('filterTimeLeft') || (has('filterRunTime') && has('filterLifeTime'));
+  }
+
+  private readings(part: PurifierPart): number[] {
+    return [...this.filterReadings].filter(([entityId]) => this.parts.get(entityId) === part).map(([, value]) => value);
   }
 
   private partEntity(part: PurifierPart): string | undefined {
@@ -591,6 +616,11 @@ export class HaAirPurifierControl extends AirPurifierControl {
 
 export class HaWaterHeaterControl extends WaterHeaterControl {
   public readonly temperatures = new HaTemperatureScale();
+
+  private operations: string[] = [];
+  private onOff = false;
+  // the last operation without a camera.ui name, on goes back to it
+  private unnamed?: string;
 
   constructor(
     name: string,
@@ -608,7 +638,8 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
     this.offerFeatures(attributes);
     const { current_temperature: current, temperature: target, away_mode: away } = attributes;
     const partial: Record<string, unknown> = {};
-    if (isWaterHeaterMode(state)) partial[WaterHeaterProperty.Mode] = state;
+    const mode = this.modeOf(state);
+    if (mode) partial[WaterHeaterProperty.Mode] = mode;
     if (typeof current === 'number') partial[WaterHeaterProperty.CurrentTemperature] = this.temperatures.inCelsius(current);
     if (typeof target === 'number') partial[WaterHeaterProperty.TargetTemperature] = this.temperatures.inCelsius(target);
     if (typeof away === 'string') partial[WaterHeaterProperty.Away] = away === 'on';
@@ -616,15 +647,52 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
   }
 
   override async updateValue(property: string, value: unknown): Promise<void> {
+    const before = this.mode;
     this._writeState({ [property]: value });
+    if (property === WATER_HEATER_MODE) return await this.switchMode(value as WaterHeaterMode, before);
     await this.command(property, property === WATER_HEATER_TARGET ? this.temperatures.inHaUnit(Number(value)) : value);
   }
 
+  private async switchMode(mode: WaterHeaterMode, before: WaterHeaterMode): Promise<void> {
+    const operation = this.operationOf(mode);
+    // without an off operation the heater turns off and on as a whole
+    if (this.onOff && !this.operations.includes(WaterHeaterMode.Off)) {
+      if (mode === WaterHeaterMode.Off) return await this.command(WATER_HEATER_POWER, false);
+      if (before === WaterHeaterMode.Off) await this.command(WATER_HEATER_POWER, true);
+    }
+    if (operation) await this.command(WATER_HEATER_MODE, operation);
+  }
+
+  private operationOf(mode: WaterHeaterMode): string | undefined {
+    if (this.operations.includes(mode)) return mode;
+    if (mode !== WaterHeaterMode.On) return undefined;
+    const unnamed = this.operations.filter((operation) => !isWaterHeaterMode(operation));
+    return unnamed.find((operation) => operation === this.unnamed) ?? unnamed[0];
+  }
+
+  private modeOf(state: string): WaterHeaterMode | undefined {
+    if (isWaterHeaterMode(state)) return state;
+    if (state === 'unknown') return undefined;
+    // Home Assistant counts every operation but off as running
+    this.unnamed = state;
+    return WaterHeaterMode.On;
+  }
+
+  private offeredModes(): WaterHeaterMode[] {
+    const modes = new Set(this.operations.map((operation) => (isWaterHeaterMode(operation) ? operation : WaterHeaterMode.On)));
+    if (!this.onOff) return [...modes];
+    if (!modes.size) modes.add(WaterHeaterMode.On);
+    return [...modes.add(WaterHeaterMode.Off)];
+  }
+
   private offerFeatures(attributes: HaStateAttributes): void {
-    const capabilities = supported(attributes.supported_features ?? 0, WATER_HEATER_FEATURES);
+    const features = attributes.supported_features ?? 0;
+    const capabilities = supported(features, WATER_HEATER_FEATURES);
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
 
-    if (Array.isArray(attributes.operation_list)) this.setPropertySpec(WaterHeaterProperty.Mode, enumValues(attributes.operation_list.filter(isWaterHeaterMode)));
+    this.onOff = (features & WATER_HEATER_ON_OFF) !== 0;
+    this.operations = Array.isArray(attributes.operation_list) ? attributes.operation_list.map(String) : [];
+    this.setPropertySpec(WaterHeaterProperty.Mode, enumValues(this.offeredModes()));
     const range = this.temperatures.range(attributes);
     if (!range) return;
     // the host drops a limit outside the type's range
@@ -995,8 +1063,10 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
         control.writeStates({ [LockProperty.CurrentState]: LockState.Jammed });
         break;
       }
-      const current = state.state === 'locked' || state.state === 'locking' ? LockState.Secured : LockState.Unsecured;
-      control.writeStates({ [LockProperty.CurrentState]: current, [LockProperty.TargetState]: current });
+      // a moving lock is still where it started, the target is where it goes
+      const current = state.state === 'locked' || state.state === 'unlocking' ? LockState.Secured : LockState.Unsecured;
+      const target = state.state === 'locked' || state.state === 'locking' ? LockState.Secured : LockState.Unsecured;
+      control.writeStates({ [LockProperty.CurrentState]: current, [LockProperty.TargetState]: target });
       break;
     }
     case 'garage': {
@@ -1127,6 +1197,8 @@ const PURIFIER_CHILD_LOCK: string = AirPurifierProperty.ChildLock;
 const WATER_HEATER_MODE: string = WaterHeaterProperty.Mode;
 const WATER_HEATER_TARGET: string = WaterHeaterProperty.TargetTemperature;
 const WATER_HEATER_AWAY: string = WaterHeaterProperty.Away;
+// turning on and off has no property of its own
+const WATER_HEATER_POWER = 'power';
 const VACUUM_COMMAND: string = VacuumProperty.Command;
 const VACUUM_FAN_SPEED: string = VacuumProperty.FanSpeed;
 const LAWN_MOWER_COMMAND: string = LawnMowerProperty.Command;
@@ -1199,6 +1271,7 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       if (property === WATER_HEATER_MODE) return { domain: 'water_heater', service: 'set_operation_mode', data: { ...data, operation_mode: value } };
       if (property === WATER_HEATER_TARGET) return { domain: 'water_heater', service: 'set_temperature', data: { ...data, temperature: value } };
       if (property === WATER_HEATER_AWAY) return { domain: 'water_heater', service: 'set_away_mode', data: { ...data, away_mode: value } };
+      if (property === WATER_HEATER_POWER) return { domain: 'water_heater', service: value ? 'turn_on' : 'turn_off', data };
       return undefined;
     case 'vacuum': {
       if (property === VACUUM_FAN_SPEED) return { domain: 'vacuum', service: 'set_fan_speed', data: { ...data, fan_speed: value } };
