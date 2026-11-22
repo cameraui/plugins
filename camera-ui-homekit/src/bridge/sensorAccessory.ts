@@ -23,6 +23,10 @@ import {
   GarageProperty,
   GarageState,
   GlassBreakProperty,
+  HumidifierAction,
+  HumidifierCapability,
+  HumidifierKind,
+  HumidifierProperty,
   HumidityProperty,
   IlluminanceProperty,
   LeakProperty,
@@ -58,12 +62,13 @@ import {
 
 import { Categories, Characteristic, ColorUtils, Perms, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isLightControl, isThermostatControl, isValveControl } from '../utils/utils.js';
+import { generateValidAccessoryName, isBatteryInfo, isCoverControl, isHumidifierControl, isLightControl, isThermostatControl, isValveControl } from '../utils/utils.js';
 
 import type {
   BatteryInfoLike,
   CoverControlLike,
   Disposable,
+  HumidifierControlLike,
   LightColor,
   LightControlLike,
   LoggerService,
@@ -114,6 +119,7 @@ const NOT_EXPORTED = 'not exported';
 const COVER = 'cover';
 const THERMOSTAT = 'thermostat';
 const VALVE = 'valve';
+const HUMIDIFIER = 'humidifier';
 
 // HomeKit takes color temperatures from 140 to 500 mired
 const MIRED_MIN = 140;
@@ -125,7 +131,8 @@ const COLOR_WRITE_WINDOW = 50;
 // HomeKit takes valve durations up to an hour
 const VALVE_DURATION_MAX = 3600;
 
-type SensorService = SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof VALVE | typeof NOT_EXPORTED;
+type SensorService =
+  SensorServiceConfig | typeof LIGHT | typeof BATTERY | typeof DISPLAY | typeof COVER | typeof THERMOSTAT | typeof VALVE | typeof HUMIDIFIER | typeof NOT_EXPORTED;
 
 interface Range {
   minValue: number;
@@ -133,6 +140,18 @@ interface Range {
 }
 
 type ThermostatTarget = [characteristic: HAPCharacteristicConstructor, property: ThermostatProperty];
+
+interface HumidifierKindMapping {
+  targetState: number;
+  workingState: number;
+  threshold: HAPCharacteristicConstructor;
+  category: Categories;
+}
+
+export interface IrrigationZone {
+  valve: ValveControlLike;
+  service: Service;
+}
 
 const PRESS_EVENTS: Record<string, number> = {
   [ButtonPress.Single]: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
@@ -172,6 +191,28 @@ const TEMPERATURE_TARGETS: ThermostatTarget[] = [
 const TARGET_HUMIDITY: ThermostatTarget = [Characteristic.TargetRelativeHumidity, ThermostatProperty.TargetHumidity];
 
 const THERMOSTAT_TARGETS = [...TEMPERATURE_TARGETS, TARGET_HUMIDITY];
+
+const HUMIDIFIER_KINDS: Record<HumidifierKind, HumidifierKindMapping> = {
+  [HumidifierKind.Humidifier]: {
+    targetState: Characteristic.TargetHumidifierDehumidifierState.HUMIDIFIER,
+    workingState: Characteristic.CurrentHumidifierDehumidifierState.HUMIDIFYING,
+    threshold: Characteristic.RelativeHumidityHumidifierThreshold,
+    category: Categories.AIR_HUMIDIFIER,
+  },
+  [HumidifierKind.Dehumidifier]: {
+    targetState: Characteristic.TargetHumidifierDehumidifierState.DEHUMIDIFIER,
+    workingState: Characteristic.CurrentHumidifierDehumidifierState.DEHUMIDIFYING,
+    threshold: Characteristic.RelativeHumidityDehumidifierThreshold,
+    category: Categories.AIR_DEHUMIDIFIER,
+  },
+};
+
+const HUMIDIFIER_ACTIONS: Partial<Record<HumidifierAction, number>> = {
+  [HumidifierAction.Off]: Characteristic.CurrentHumidifierDehumidifierState.INACTIVE,
+  [HumidifierAction.Idle]: Characteristic.CurrentHumidifierDehumidifierState.IDLE,
+  [HumidifierAction.Humidifying]: Characteristic.CurrentHumidifierDehumidifierState.HUMIDIFYING,
+  [HumidifierAction.Drying]: Characteristic.CurrentHumidifierDehumidifierState.DEHUMIDIFYING,
+};
 
 const LOCK_STATES: Partial<Record<LockState, number>> = {
   [LockState.Secured]: Characteristic.LockCurrentState.SECURED,
@@ -591,6 +632,7 @@ const SENSOR_SERVICES: Record<HomeKitSensorType, SensorService> = {
   [SensorType.Cover]: COVER,
   [SensorType.Thermostat]: THERMOSTAT,
   [SensorType.Valve]: VALVE,
+  [SensorType.Humidifier]: HUMIDIFIER,
   [SensorType.Battery]: BATTERY,
 };
 
@@ -612,6 +654,7 @@ export function sensorCategory(sensor: SensorLike): Categories {
   if (isCoverControl(sensor)) return coverService(sensor).category;
   if (isValveControl(sensor)) return isIrrigation(sensor) ? Categories.SPRINKLER : Categories.FAUCET;
   if (spec === THERMOSTAT) return Categories.THERMOSTAT;
+  if (isHumidifierControl(sensor)) return humidifierKind(sensor).category;
   return typeof spec === 'object' ? spec.category : Categories.OTHER;
 }
 
@@ -637,7 +680,10 @@ export function addSensorServices(
     return bindThermostatService(accessory, sensor, name, subtype, logger, unitSystem);
   }
   if (isValveControl(sensor)) {
-    return bindValveService(accessory, sensor, name, subtype, logger);
+    return bindValveService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isHumidifierControl(sensor)) {
+    return bindHumidifierService(accessory, sensor, name, subtype, logger, relayout);
   }
 
   const spec = serviceSpec(sensor);
@@ -649,6 +695,67 @@ export function addSensorServices(
 
 export function displayUnits(unitSystem: UnitSystem): number {
   return unitSystem === UnitSystem.Imperial ? Characteristic.TemperatureDisplayUnits.FAHRENHEIT : Characteristic.TemperatureDisplayUnits.CELSIUS;
+}
+
+export function isIrrigation(sensor: ValveControlLike): boolean {
+  return sensor.getValue(ValveProperty.Kind) === ValveKind.Irrigation;
+}
+
+export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone[], name: string, logger: LoggerService): SensorServiceBinding {
+  const service = accessory.addService(Service.IrrigationSystem, name);
+  const active = service.getCharacteristic(Characteristic.Active);
+  const inUse = service.getCharacteristic(Characteristic.InUse);
+  const valves = zones.map(({ valve }) => valve);
+  service.getCharacteristic(Characteristic.ProgramMode).updateValue(Characteristic.ProgramMode.NO_PROGRAM_SCHEDULED);
+
+  for (const zone of zones) {
+    zone.service.getCharacteristic(Characteristic.IsConfigured).updateValue(Characteristic.IsConfigured.CONFIGURED);
+    service.addLinkedService(zone.service);
+  }
+
+  const show = (): void => {
+    active.updateValue(valves.some(isValveOpen) ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    inUse.updateValue(valves.some(isValveInUse) ? Characteristic.InUse.IN_USE : Characteristic.InUse.NOT_IN_USE);
+
+    const timed = valves.filter((valve) => valve.hasCapability(ValveCapability.Duration));
+    if (!timed.length) return;
+    const remaining = service.getCharacteristic(Characteristic.RemainingDuration);
+    remaining.updateValue(clampToProps(remaining, Math.max(...timed.map((valve) => valve.getValue(ValveProperty.Remaining) ?? 0))));
+  };
+
+  // turning the system off stops every zone, turning it on leaves the zones to Home
+  active
+    .onSet(async (value: CharacteristicValue) => {
+      if (value === Characteristic.Active.ACTIVE) {
+        // hap stores the written value after this returns
+        setTimeout(show, 0);
+        return;
+      }
+      await Promise.all(
+        valves
+          .filter((valve) => valve.getValue(ValveProperty.TargetState) !== ValveState.Closed)
+          .map(async (valve) => {
+            await valve.updateValue(ValveProperty.TargetState, ValveState.Closed);
+          }),
+      );
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`irrigation system ${name} changed to`, change.newValue);
+      }
+    });
+
+  show();
+
+  const subscriptions = valves.flatMap((valve) => [valve.onPropertyChanged.subscribe(show), valve.onCapabilitiesChanged.subscribe(show)]);
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
 }
 
 function serviceSpec(sensor: SensorLike): SensorService {
@@ -989,6 +1096,11 @@ function setMiredRange(char: Characteristic, spec: SensorPropertySpec | undefine
   setRange(char, range, toMired(kelvin, range));
 }
 
+function narrowRange(char: Characteristic, spec: SensorPropertySpec | undefined, value: unknown): void {
+  if (spec?.step) char.setProps({ minStep: spec.step });
+  if (spec?.min !== undefined && spec.max !== undefined) setRange(char, { minValue: spec.min, maxValue: spec.max }, Number(value ?? spec.min));
+}
+
 function setRange(char: Characteristic, range: Range, value: number): void {
   // setProps clamps a value outside the new range with a warning, so the value moves first
   char.setProps({ minValue: Math.min(char.props.minValue ?? range.minValue, range.minValue), maxValue: Math.max(char.props.maxValue ?? range.maxValue, range.maxValue) });
@@ -1164,10 +1276,7 @@ function bindThermostatService(
     const homeModes = Object.values(specs[ThermostatProperty.Mode]?.values ?? {}).flatMap((mode) => HOMEKIT_MODES[mode as ThermostatMode] ?? []);
     targetMode.setProps({ validValues: homeModes.length ? [...new Set(homeModes)].sort((a, b) => a - b) : (targetModeBase.validValues ?? null) });
     for (const [characteristic, property] of targets()) {
-      const char = service.getCharacteristic(characteristic);
-      const spec = specs[property];
-      if (spec?.step) char.setProps({ minStep: spec.step });
-      if (spec?.min !== undefined && spec.max !== undefined) setRange(char, { minValue: spec.min, maxValue: spec.max }, Number(sensor.getValue(property) ?? spec.min));
+      narrowRange(service.getCharacteristic(characteristic), specs[property], sensor.getValue(property));
     }
   };
 
@@ -1224,15 +1333,29 @@ function thermostatMode(homeMode: number, spec: SensorPropertySpec | undefined):
   return offered.includes(ThermostatMode.HeatCool) || !offered.includes(ThermostatMode.Auto) ? ThermostatMode.HeatCool : ThermostatMode.Auto;
 }
 
-function isIrrigation(sensor: ValveControlLike): boolean {
-  return sensor.getValue(ValveProperty.Kind) === ValveKind.Irrigation;
+function isValveOpen(sensor: ValveControlLike): boolean {
+  return sensor.getValue(ValveProperty.TargetState) === ValveState.Open;
 }
 
-function bindValveService(accessory: Accessory, sensor: ValveControlLike, name: string, subtype: string | undefined, logger: LoggerService): SensorServiceBinding {
+function isValveInUse(sensor: ValveControlLike): boolean {
+  // a moving valve keeps its start, so Home shows it starting or stopping
+  const state = sensor.getValue(ValveProperty.CurrentState);
+  return state === ValveState.Open || state === ValveState.Closing;
+}
+
+function bindValveService(
+  accessory: Accessory,
+  sensor: ValveControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+): SensorServiceBinding {
   const service = accessory.addService(Service.Valve, name, subtype);
   const active = service.getCharacteristic(Characteristic.Active);
   const inUse = service.getCharacteristic(Characteristic.InUse);
   const valveType = service.getCharacteristic(Characteristic.ValveType);
+  const irrigation = isIrrigation(sensor);
 
   const index = sensor.getValue(ValveProperty.Index) ?? 0;
   if (index > 0) {
@@ -1241,10 +1364,8 @@ function bindValveService(accessory: Accessory, sensor: ValveControlLike, name: 
   }
 
   const show = (): void => {
-    const state = sensor.getValue(ValveProperty.CurrentState);
-    active.updateValue(sensor.getValue(ValveProperty.TargetState) === ValveState.Open ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
-    // a moving valve keeps its start, so Home shows it starting or stopping
-    inUse.updateValue(state === ValveState.Open || state === ValveState.Closing ? Characteristic.InUse.IN_USE : Characteristic.InUse.NOT_IN_USE);
+    active.updateValue(isValveOpen(sensor) ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    inUse.updateValue(isValveInUse(sensor) ? Characteristic.InUse.IN_USE : Characteristic.InUse.NOT_IN_USE);
     valveType.updateValue(isIrrigation(sensor) ? Characteristic.ValveType.IRRIGATION : Characteristic.ValveType.GENERIC_VALVE);
 
     if (service.testCharacteristic(Characteristic.SetDuration)) {
@@ -1290,7 +1411,100 @@ function bindValveService(accessory: Accessory, sensor: ValveControlLike, name: 
 
   offer(sensor.capabilities);
 
-  const subscriptions = [sensor.onPropertyChanged.subscribe(show), sensor.onCapabilitiesChanged.subscribe(offer), sensor.onPropertySpecsChanged.subscribe(narrow)];
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(({ property }) => {
+      // the irrigation zones of a device sit under one irrigation system, the accessory builds it again
+      if (property === ValveProperty.Kind && sensor.deviceInfo && isIrrigation(sensor) !== irrigation) {
+        relayout();
+        return;
+      }
+      show();
+    }),
+    sensor.onCapabilitiesChanged.subscribe(offer),
+    sensor.onPropertySpecsChanged.subscribe(narrow),
+  ];
+
+  return {
+    services: [service],
+    dispose: () => {
+      subscriptions.forEach((sub) => sub.dispose());
+      service.removeAllListeners();
+    },
+  };
+}
+
+function humidifierKind(sensor: HumidifierControlLike): HumidifierKindMapping {
+  const kind = sensor.getValue(HumidifierProperty.Kind);
+  return (kind && HUMIDIFIER_KINDS[kind]) ?? HUMIDIFIER_KINDS[HumidifierKind.Humidifier];
+}
+
+function bindHumidifierService(
+  accessory: Accessory,
+  sensor: HumidifierControlLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+): SensorServiceBinding {
+  const kind = humidifierKind(sensor);
+  const service = accessory.addService(Service.HumidifierDehumidifier, name, subtype);
+  const active = service.getCharacteristic(Characteristic.Active);
+  const currentState = service.getCharacteristic(Characteristic.CurrentHumidifierDehumidifierState);
+  const humidity = service.getCharacteristic(Characteristic.CurrentRelativeHumidity);
+  const threshold = service.getCharacteristic(kind.threshold);
+
+  // the kind is the one target Home offers, it has no modes to switch
+  service
+    .getCharacteristic(Characteristic.TargetHumidifierDehumidifierState)
+    .updateValue(kind.targetState)
+    .setProps({ validValues: [kind.targetState] });
+
+  const show = (): void => {
+    const on = sensor.getValue(HumidifierProperty.On) ?? false;
+    const action = sensor.hasCapability(HumidifierCapability.Action) ? sensor.getValue(HumidifierProperty.Action) : undefined;
+    active.updateValue(on ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
+    currentState.updateValue((action && HUMIDIFIER_ACTIONS[action]) ?? (on ? kind.workingState : Characteristic.CurrentHumidifierDehumidifierState.INACTIVE));
+
+    const target = sensor.getValue(HumidifierProperty.TargetHumidity);
+    if (typeof target === 'number') threshold.updateValue(clampToProps(threshold, target));
+    // the humidity is required, without a reading Home shows the target
+    const current = sensor.hasCapability(HumidifierCapability.Humidity) ? sensor.getValue(HumidifierProperty.CurrentHumidity) : undefined;
+    humidity.updateValue(clampToProps(humidity, current ?? Number(threshold.value)));
+  };
+
+  const narrow = (specs: Record<string, SensorPropertySpec>): void => {
+    narrowRange(threshold, specs[HumidifierProperty.TargetHumidity], sensor.getValue(HumidifierProperty.TargetHumidity));
+  };
+
+  active
+    .onSet(async (value: CharacteristicValue) => {
+      await sensor.updateValue(HumidifierProperty.On, value === Characteristic.Active.ACTIVE);
+    })
+    .on('change', (change) => {
+      if (change.oldValue !== change.newValue) {
+        logger.debug(`humidifier ${name} changed to`, change.newValue);
+      }
+    });
+
+  threshold.onSet(async (value: CharacteristicValue) => {
+    await sensor.updateValue(HumidifierProperty.TargetHumidity, value);
+  });
+
+  narrow(sensor.propertySpecs);
+  show();
+
+  const subscriptions = [
+    sensor.onPropertyChanged.subscribe(({ property }) => {
+      // the kind picks the threshold Home sets, the accessory builds its services again
+      if (property === HumidifierProperty.Kind && humidifierKind(sensor) !== kind) {
+        relayout();
+        return;
+      }
+      show();
+    }),
+    sensor.onCapabilitiesChanged.subscribe(show),
+    sensor.onPropertySpecsChanged.subscribe(narrow),
+  ];
 
   return {
     services: [service],

@@ -11,6 +11,7 @@ import type {
   DeviceStorage,
   Disposable,
   DoorbellTriggerLike,
+  HumidifierControlLike,
   LightControlLike,
   LoggerService,
   MotionSensorLike,
@@ -172,6 +173,10 @@ export function isCoverControl(obj: any): obj is CoverControlLike {
 
 export function isDoorbellTrigger(obj: any): obj is DoorbellTriggerLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Doorbell;
+}
+
+export function isHumidifierControl(obj: any): obj is HumidifierControlLike {
+  return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.Humidifier;
 }
 
 export function isLightControl(obj: any): obj is LightControlLike {

@@ -1,9 +1,9 @@
-import { Accessory, AccessoryEventTypes, Characteristic, Service } from '../hap.js';
-import { generateValidAccessoryName, isBatteryInfo } from '../utils/utils.js';
-import { addSensorServices, displayUnits, sensorCategory } from './sensorAccessory.js';
+import { Accessory, AccessoryEventTypes, Categories, Characteristic, Service } from '../hap.js';
+import { generateValidAccessoryName, isBatteryInfo, isValveControl } from '../utils/utils.js';
+import { addSensorServices, bindIrrigationSystem, displayUnits, isIrrigation, sensorCategory } from './sensorAccessory.js';
 
 import type { LoggerService, SensorDevice, SensorLike, UnitSystem } from '@camera.ui/sdk';
-import type { SensorServiceBinding } from './sensorAccessory.js';
+import type { IrrigationZone, SensorServiceBinding } from './sensorAccessory.js';
 
 export class BridgedAccessory {
   public readonly accessory: Accessory;
@@ -71,10 +71,10 @@ export class BridgedAccessory {
     const name = accessoryName(main);
 
     this.accessory.displayName = name;
-    this.accessory.category = sensorCategory(main);
     this.applyInformation(name, main, device);
 
     let mainService: Service | undefined;
+    const zones: IrrigationZone[] = [];
     this.bindings = members.flatMap((sensor) => {
       const serviceName = device ? generateValidAccessoryName(sensor.primary ? device.name : (sensor.shortName ?? sensor.displayName)) : name;
       const subtype = sensor.id === this.anchorId ? undefined : sensor.id;
@@ -87,12 +87,22 @@ export class BridgedAccessory {
         service.addOptionalCharacteristic(Characteristic.ConfiguredName);
         service.setCharacteristic(Characteristic.ConfiguredName, service.displayName);
       }
+      if (device && isValveControl(sensor) && isIrrigation(sensor)) {
+        zones.push({ valve: sensor, service: binding.services[0] });
+      }
       if (device && sensor === main && binding.services.length) {
         mainService = binding.services[0];
-        mainService.setPrimaryService();
       }
       return [binding];
     });
+
+    if (zones.length) {
+      const system = bindIrrigationSystem(this.accessory, zones, name, this.logger);
+      this.bindings.push(system);
+      mainService = system.services[0];
+    }
+    this.accessory.category = zones.length ? Categories.SPRINKLER : sensorCategory(main);
+    mainService?.setPrimaryService();
 
     const services = this.bindings.flatMap((binding) => binding.services);
     const battery = services.find((service) => service.UUID === Service.Battery.UUID);
