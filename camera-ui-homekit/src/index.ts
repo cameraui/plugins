@@ -19,6 +19,7 @@ import type { PluginStorageValues } from './types.js';
 
 export default class HomeKit extends BasePlugin<PluginStorageValues> {
   public publishedExternalAccessories = new Map<MacAddress, Accessory>();
+  public televisionGroups = new Map<string, string>();
 
   private readonly cameras = new Map<string, CameraDevice>();
   private accessories = new Map<string, CameraAccessory>();
@@ -28,6 +29,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   private consumedSensors = new Map<string, SensorLike>();
   private sensorRoutes = new Map<string, { target: 'bridge' | 'cameras'; cameraIds: string[] }>();
   private routeSubscriptions = new Map<string, Disposable>();
+  private pending = new Map<string, Promise<void>>();
   private instanceIdLookup?: Promise<string | undefined>;
 
   constructor(logger: LoggerService, api: PluginAPI, storage: DeviceStorage<PluginStorageValues>) {
@@ -50,6 +52,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       {
         type: 'string',
         key: 'bridgeQrCode',
+        group: 'Bridge',
         title: 'QR Code',
         description: 'Scan in the Home app to pair the bridge. Standalone sensors appear as accessories behind it.',
         format: 'qrCode',
@@ -61,6 +64,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       {
         type: 'string',
         key: 'bridgePin',
+        group: 'Bridge',
         title: 'PIN',
         description: 'Manual pairing code for the Home app.',
         store: true,
@@ -72,6 +76,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       {
         type: 'number',
         key: 'bridgePort',
+        group: 'Bridge',
         title: 'Port',
         description: 'Network port the bridge currently uses.',
         readonly: true,
@@ -82,6 +87,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       {
         type: 'number',
         key: 'bridgePortOverride',
+        group: 'Bridge',
         title: 'Override Port',
         description: 'Force a fixed port (0 = automatic).',
         store: true,
@@ -96,6 +102,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       {
         type: 'string',
         key: 'bridgeAdvertiser',
+        group: 'Bridge',
         title: 'mDNS advertiser',
         description: 'Backend used to announce the bridge and the TVs on the network.',
         store: true,
@@ -131,6 +138,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
         type: 'button',
         title: 'Reset Bridge Pairing',
         key: 'bridgeReset',
+        group: 'Bridge',
         description: 'Unpair the bridge and generate a new pairing code.',
         color: 'danger',
         onSet: async () => {
@@ -154,33 +162,38 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     }
   }
 
-  public async onCameraAdded(camera: CameraDevice): Promise<void> {
-    await this.configureCamera(camera);
-    this.attachRoutedSensors(camera.id);
+  public onCameraAdded(camera: CameraDevice): Promise<void> {
+    return this.serialize(camera.id, async () => {
+      await this.configureCamera(camera);
+      this.attachRoutedSensors(camera.id);
+    });
   }
 
-  public async onCameraReleased(cameraId: string): Promise<void> {
-    await this.removeCamera(cameraId);
+  public onCameraReleased(cameraId: string): Promise<void> {
+    return this.serialize(cameraId, () => this.removeCamera(cameraId));
   }
 
   public async configureSensors(sensors: SensorLike[]): Promise<void> {
     for (const sensor of sensors) {
-      await this.trackSensor(sensor);
+      await this.onSensorAdded(sensor);
     }
   }
 
-  public async onSensorAdded(sensor: SensorLike): Promise<void> {
-    await this.trackSensor(sensor);
+  public onSensorAdded(sensor: SensorLike): Promise<void> {
+    return this.serialize(sensor.id, () => this.trackSensor(sensor));
   }
 
-  public async onSensorReleased(sensorId: string): Promise<void> {
-    this.routeSubscriptions.get(sensorId)?.dispose();
-    this.routeSubscriptions.delete(sensorId);
-    this.consumedSensors.delete(sensorId);
-    const television = this.televisions.get(sensorId);
-    this.televisions.delete(sensorId);
-    await television?.remove();
-    await this.unrouteSensor(sensorId);
+  public onSensorReleased(sensorId: string): Promise<void> {
+    return this.serialize(sensorId, async () => {
+      this.routeSubscriptions.get(sensorId)?.dispose();
+      this.routeSubscriptions.delete(sensorId);
+      this.consumedSensors.delete(sensorId);
+      const television = this.televisions.get(sensorId);
+      this.televisions.delete(sensorId);
+      await television?.remove();
+      await this.unrouteSensor(sensorId);
+      await this.sensorBridge.forget(sensorId);
+    });
   }
 
   private async start(): Promise<void> {
@@ -198,6 +211,17 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
       ...Array.from(this.accessories.values()).map((accessory) => accessory.teardown()),
       ...Array.from(this.televisions.values()).map((television) => television.teardown()),
     ]);
+  }
+
+  private serialize(id: string, task: () => Promise<void>): Promise<void> {
+    // camera.ui does not wait for a release, an add of the same id right after must not overtake it
+    const run = (this.pending.get(id) ?? Promise.resolve()).then(task);
+    const settled = run.catch(() => {});
+    this.pending.set(id, settled);
+    settled.then(() => {
+      if (this.pending.get(id) === settled) this.pending.delete(id);
+    });
+    return run;
   }
 
   private async fetchInstanceId(): Promise<string | undefined> {
@@ -243,14 +267,14 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
 
     const subscriptions = [
       sensor.onAssignmentChanged.subscribe(() => {
-        this.routeSensor(sensor);
+        this.reroute(sensor);
       }),
     ];
     // a battery moves to the accessory of the device it joins
     const deviceSubscription = isBatteryInfo(sensor)
       ? sensor.onDeviceInfoChanged?.subscribe(() => {
           if ((this.sensorRoutes.get(sensor.id)?.target === 'cameras') !== isCameraBattery(sensor)) {
-            this.routeSensor(sensor);
+            this.reroute(sensor);
           }
         })
       : undefined;
@@ -260,6 +284,12 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     this.routeSubscriptions.set(sensor.id, new Disposable(() => subscriptions.forEach((subscription) => subscription.dispose())));
 
     await this.routeSensor(sensor);
+  }
+
+  private reroute(sensor: SensorLike): Promise<void> {
+    return this.serialize(sensor.id, async () => {
+      if (this.consumedSensors.get(sensor.id) === sensor) await this.routeSensor(sensor);
+    });
   }
 
   private async routeSensor(sensor: SensorLike): Promise<void> {

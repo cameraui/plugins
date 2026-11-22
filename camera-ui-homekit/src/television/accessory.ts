@@ -1,25 +1,26 @@
 import { MediaPlayerKind, MediaPlayerProperty } from '@camera.ui/sdk';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { accessoryName, applyInformation } from '../bridge/bridgedAccessory.js';
 import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, Categories, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
-import { filterBindAddresses } from '../utils/utils.js';
+import { filterBindAddresses, publishedName } from '../utils/utils.js';
 import { TelevisionServices } from './services.js';
 
 import type { DeviceStorage, Disposable, JsonSchema, LoggerService, MediaPlayerControlLike, PluginAPI } from '@camera.ui/sdk';
 import type { MacAddress, MDNSAdvertiser } from '../hap.js';
 import type HomeKit from '../index.js';
-import type { PluginStorageValues, TelevisionIdentity } from '../types.js';
+import type { PluginStorageValues, TelevisionIdentity, TelevisionInputs } from '../types.js';
 
-const TV_KINDS = [MediaPlayerKind.Tv, MediaPlayerKind.Projector];
+const AUDIO_KINDS = [MediaPlayerKind.Speaker, MediaPlayerKind.Receiver];
 
 export class TelevisionAccessory {
   private api: PluginAPI;
   private logger: LoggerService;
   private storage: DeviceStorage<PluginStorageValues>;
   private publishedExternalAccessories: Map<MacAddress, Accessory>;
+  private groups: Map<string, string>;
   private instanceId: Promise<string | undefined>;
 
   private accessory?: Accessory;
@@ -40,6 +41,7 @@ export class TelevisionAccessory {
     this.logger = platform.logger;
     this.storage = platform.storage;
     this.publishedExternalAccessories = platform.publishedExternalAccessories;
+    this.groups = platform.televisionGroups;
     this.instanceId = platform.instanceId();
 
     this.subscriptions = [
@@ -96,8 +98,11 @@ export class TelevisionAccessory {
 
   private async follow(): Promise<void> {
     const kind = this.player.getValue(MediaPlayerProperty.Kind);
-    const tv = kind !== undefined && TV_KINDS.includes(kind);
-    if (tv === this.active) return;
+    const tv = kind === undefined || !AUDIO_KINDS.includes(kind);
+    if (tv === this.active) {
+      if (!tv) this.logger.log(`Media player ${this.name} is a ${kind} and stays out of Home`);
+      return;
+    }
 
     if (!tv) {
       await this.drop();
@@ -105,7 +110,9 @@ export class TelevisionAccessory {
     }
 
     this.active = true;
-    this.group = this.name;
+    await this.settleIdentity();
+    this.group = this.groupLabel();
+    this.groups.set(this.player.id, this.group);
     for (const schema of this.settings()) await this.storage.addSchema(schema);
     await this.publish();
   }
@@ -115,7 +122,9 @@ export class TelevisionAccessory {
     this.active = false;
 
     this.logger.log(`Removing TV ${this.name}...`);
+    this.groups.delete(this.player.id);
     await this.forget();
+    await this.saveInputs(undefined);
     for (const { key } of this.settings()) await this.storage.removeSchema(key);
   }
 
@@ -125,6 +134,7 @@ export class TelevisionAccessory {
     this.logger.log(`Reset pairing of TV ${this.name}...`);
     await this.forget();
     await this.publish();
+    await this.regroup();
   }
 
   private async forget(): Promise<void> {
@@ -141,10 +151,24 @@ export class TelevisionAccessory {
     const name = this.name;
     if (this.accessory) applyInformation(this.accessory, name, this.player);
     this.services?.rename(name);
-    if (name === this.group) return;
+    await this.regroup();
+  }
 
-    this.group = name;
+  private async regroup(): Promise<void> {
+    const group = this.groupLabel();
+    if (group === this.group) return;
+
+    this.group = group;
+    this.groups.set(this.player.id, group);
     for (const schema of this.settings()) await this.storage.changeSchema(schema.key, schema);
+  }
+
+  private groupLabel(): string {
+    const taken = [...this.groups].some(([sensorId, group]) => sensorId !== this.player.id && group === this.name);
+    const address = this.identity()?.address;
+    if (!taken || !address) return this.name;
+    // the suffix hap adds to the published name, the Home app lists the TV under it while pairing
+    return `${this.name} ${createHash('sha512').update(address).digest('hex').slice(0, 4).toUpperCase()}`;
   }
 
   private async publish(republish?: boolean): Promise<void> {
@@ -202,12 +226,21 @@ export class TelevisionAccessory {
   }
 
   private setupAccessory(identity: TelevisionIdentity): Accessory {
-    const accessory = new Accessory(this.name, uuid.generate(`${identity.republishId}-${this.player.id}`));
+    const accessory = new Accessory(publishedName(this.name), uuid.generate(`${identity.republishId}-${this.player.id}`));
     accessory.category = Categories.TELEVISION;
     accessory.on(AccessoryEventTypes.IDENTIFY, () => this.logger.debug(`TV ${this.name} identified!`));
     applyInformation(accessory, this.name, this.player);
 
-    this.services = new TelevisionServices(accessory, this.player, this.name, this.logger);
+    this.services = new TelevisionServices(
+      accessory,
+      this.player,
+      this.name,
+      this.inputs(),
+      (inputs) => {
+        this.saveInputs(inputs).catch((error: unknown) => this.logger.error(`Could not save the inputs of the TV ${this.name}`, error));
+      },
+      this.logger,
+    );
     this.accessory = accessory;
     return accessory;
   }
@@ -234,13 +267,20 @@ export class TelevisionAccessory {
   }
 
   private async saveIdentity(identity: TelevisionIdentity | undefined): Promise<void> {
-    const { [this.player.id]: _previous, ...others } = this.storage.values.televisions ?? {};
-    await this.storage.setInternalValue('televisions', identity ? { ...others, [this.player.id]: identity } : others);
+    await this.storage.setInternalValue('televisions', withEntry(this.storage.values.televisions, this.player.id, identity));
+  }
+
+  private inputs(): TelevisionInputs {
+    return this.storage.values.televisionInputs?.[this.player.id] ?? {};
+  }
+
+  private async saveInputs(inputs: TelevisionInputs | undefined): Promise<void> {
+    await this.storage.setInternalValue('televisionInputs', withEntry(this.storage.values.televisionInputs, this.player.id, inputs));
   }
 
   private settings(): JsonSchema[] {
     const key = (field: string) => `tv-${this.player.id}-${field}`;
-    const group = this.name;
+    const group = this.group;
     return [
       {
         type: 'string',
@@ -281,4 +321,9 @@ export class TelevisionAccessory {
 function createIdentity(sensorId: string, seenInstanceId: string | undefined): TelevisionIdentity {
   const republishId = randomBytes(8).toString('hex');
   return { address: mac.generate(`${republishId}-${sensorId}`), pin: mac.randomPinCode(), republishId, seenInstanceId };
+}
+
+function withEntry<T>(record: Record<string, T> | undefined, id: string, value: T | undefined): Record<string, T> {
+  const { [id]: _previous, ...others } = record ?? {};
+  return value ? { ...others, [id]: value } : others;
 }

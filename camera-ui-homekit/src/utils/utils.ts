@@ -28,6 +28,9 @@ import type {
 import type { H264Level, H264Profile } from '../hap.js';
 import type { CameraStorageValues } from '../types.js';
 
+const NAME_LENGTH = 64;
+const PUBLISHED_NAME_BYTES = 58;
+
 export interface RecordingRequest {
   audio: {
     codec: string;
@@ -109,17 +112,13 @@ export function forcesTranscode({ alwaysTranscode, streamAsRequested }: CameraSt
 }
 
 export function generateValidAccessoryName(input = ''): string {
-  const trimSpecialChars = (str: string): string => {
-    return str.replace(/^[^a-zA-Z]+|[^a-zA-Z0-9]+$/g, '');
-  };
-
   let safeName = trimSpecialChars(input.trim());
 
   safeName = safeName.replace(/[^\p{L}\p{N} ']/gu, ' ');
 
   safeName = safeName.replace(/\s+/g, ' ');
 
-  safeName = safeName.slice(0, 250);
+  safeName = shownName(safeName);
 
   safeName = trimSpecialChars(safeName);
 
@@ -240,4 +239,25 @@ export async function PromiseTimeout<T>(promise: Promise<T> | (() => Promise<T>)
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export function publishedName(name: string): string {
+  return trimSpecialChars(shorten(name, (text) => Buffer.byteLength(text) <= PUBLISHED_NAME_BYTES));
+}
+
+export function shownName(name: string): string {
+  return shorten(name, (text) => text.length <= NAME_LENGTH);
+}
+
+function shorten(name: string, fits: (text: string) => boolean): string {
+  let shortened = '';
+  for (const char of name) {
+    if (!fits(shortened + char)) break;
+    shortened += char;
+  }
+  return shortened;
+}
+
+function trimSpecialChars(name: string): string {
+  return name.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 }

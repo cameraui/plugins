@@ -12,6 +12,7 @@ import type { DeviceStorage, Disposable, LoggerService, PluginAPI, SensorLike } 
 import type { MacAddress, MDNSAdvertiser, PublishInfo } from '../hap.js';
 import type HomeKit from '../index.js';
 import type { BridgedDeviceIdentity, PluginStorageValues } from '../types.js';
+import type { ZoneSettings } from './sensorAccessory.js';
 
 const DEVICE_SETTLE_MS = 3000;
 
@@ -35,6 +36,12 @@ export class SensorBridge {
   private placementTimer?: NodeJS.Timeout;
   private deviceIdentities: Record<string, BridgedDeviceIdentity> = {};
   private unitSystem = UnitSystem.Metric;
+  private zoneSettings: ZoneSettings = {
+    hidden: (zoneId) => this.storage.values.hiddenZones?.includes(zoneId) ?? false,
+    setHidden: (zoneId, hidden) => {
+      this.setZoneHidden(zoneId, hidden).catch((error) => this.logger.error('Could not save a hidden irrigation zone', error));
+    },
+  };
 
   private get advertiser(): MDNSAdvertiser {
     return advertiserOf(this.storage.values.bridgeAdvertiser);
@@ -109,6 +116,10 @@ export class SensorBridge {
     this.unplace(sensorId);
   }
 
+  public forget(sensorId: string): Promise<void> {
+    return this.setZoneHidden(sensorId, false);
+  }
+
   public async republish(reset?: boolean): Promise<void> {
     await this.teardown(reset);
 
@@ -121,7 +132,10 @@ export class SensorBridge {
     if (this.publishing) {
       await this.publishing.catch(() => {});
     }
+    await this.stopBridge(destroy);
+  }
 
+  private async stopBridge(destroy?: boolean): Promise<void> {
     const wasPublished = this.published;
     this.published = false;
 
@@ -251,7 +265,7 @@ export class SensorBridge {
     }
 
     const identity = this.identity(sensor);
-    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger, this.unitSystem);
+    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger, this.unitSystem, this.zoneSettings);
     for (const [sensorId, placedKey] of this.placements) {
       const waiting = this.sensors.get(sensorId);
       if (placedKey === key && waiting && waiting !== sensor) {
@@ -321,6 +335,13 @@ export class SensorBridge {
     return uuid.generate(`${this.storage.values.bridgeRepublishId}-${seed}`);
   }
 
+  private async setZoneHidden(zoneId: string, hidden: boolean): Promise<void> {
+    const zones = this.storage.values.hiddenZones ?? [];
+    if (zones.includes(zoneId) === hidden) return;
+    const next = hidden ? [...zones, zoneId] : zones.filter((id) => id !== zoneId);
+    await this.storage.setInternalValue('hiddenZones', next.length ? next : undefined);
+  }
+
   private publishBridge(republish?: boolean): Promise<void> {
     this.publishing ??= this.runPublishBridge(republish).finally(() => {
       this.publishing = undefined;
@@ -379,7 +400,7 @@ export class SensorBridge {
       this.published = true;
     } catch (error) {
       this.logger.error('Error publishing bridge', error);
-      await this.teardown(true);
+      await this.stopBridge(true);
     }
   }
 

@@ -28,7 +28,7 @@ import {
 import { advertiserOf, audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
 import * as mac from '../utils/mac.js';
 import { captureSnapshot } from '../utils/placeholder.js';
-import { filterBindAddresses, followInstance, generateValidAccessoryName, Subscribed } from '../utils/utils.js';
+import { filterBindAddresses, followInstance, generateValidAccessoryName, publishedName, shownName, Subscribed } from '../utils/utils.js';
 import { CmafRecordingDelegate } from './cmafRecordingDelegate.js';
 import { MultiTierRtpDelegate } from './multiTierRtpDelegate.js';
 import { RecordingDelegate } from './recordingDelegate.js';
@@ -144,6 +144,12 @@ export class CameraAccessory extends Subscribed {
   }
 
   public async teardown(destroy?: boolean): Promise<void> {
+    // a publish still running would leave its accessory on the network
+    await this.publishing;
+    await this.stopAccessory(destroy);
+  }
+
+  private async stopAccessory(destroy?: boolean): Promise<void> {
     const wasPublished = this.published;
     this.published = false;
 
@@ -263,11 +269,12 @@ export class CameraAccessory extends Subscribed {
         this.accessory.controllerStorage = new ControllerStorage(this.accessory);
       }
 
-      await this.teardown(reset);
+      await this.stopAccessory(reset);
     }
   }
 
   private async republishAccessory(reset?: boolean): Promise<void> {
+    await this.publishing;
     await this.unpublishAccessory(reset);
     await this.publishAccessory(!reset);
   }
@@ -300,13 +307,13 @@ export class CameraAccessory extends Subscribed {
     const republishId = this.cameraStorage.values.republishId;
     const accessoryUUID = uuid.generate(republishId + '-' + this.cameraDevice.id);
 
-    this.accessory = new Accessory(generateValidAccessoryName(this.cameraDevice.name), accessoryUUID);
+    this.accessory = new Accessory(publishedName(generateValidAccessoryName(this.cameraDevice.name)), accessoryUUID);
     this.accessory.category = this.cameraDevice.type === 'doorbell' ? Categories.VIDEO_DOORBELL : Categories.IP_CAMERA;
 
     const accessoryInformation = this.accessory.getService(Service.AccessoryInformation);
 
-    accessoryInformation?.setCharacteristic(Characteristic.Name, this.cameraDevice.name);
-    accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, this.cameraDevice.name);
+    accessoryInformation?.setCharacteristic(Characteristic.Name, shownName(this.cameraDevice.name));
+    accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, shownName(this.cameraDevice.name));
     accessoryInformation?.setCharacteristic(Characteristic.Manufacturer, 'camera.ui');
     accessoryInformation?.setCharacteristic(Characteristic.Identify, true);
 
@@ -328,8 +335,8 @@ export class CameraAccessory extends Subscribed {
 
       this.cameraDevice.onPropertyChange('name').subscribe(({ newData }) => {
         this.cameraLogger.debug('Changing accessory name', newData);
-        accessoryInformation?.setCharacteristic(Characteristic.Name, this.cameraDevice.name);
-        accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, this.cameraDevice.name);
+        accessoryInformation?.setCharacteristic(Characteristic.Name, shownName(this.cameraDevice.name));
+        accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, shownName(this.cameraDevice.name));
       }),
 
       this.cameraDevice.onPropertyChange('info').subscribe(({ newData }) => {

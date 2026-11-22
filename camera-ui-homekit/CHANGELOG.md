@@ -10,11 +10,16 @@
 - **Humidifiers and dehumidifiers show in Home.** They turn on and off, take a target humidity and show whether they are running. The measured humidity shows when the device reports it. Needs camera.ui 2.5.2.
 - **Air purifiers and water heaters show in Home.** An air purifier turns on and off and shows whether it is purifying, with speed, automatic mode, child lock and the filter state when the device has them. A water heater turns on and off, takes a target temperature and shows the water temperature and whether it is heating. Needs camera.ui 2.5.2.
 - **Robot vacuums and lawn mowers show in Home.** Each shows as a switch that is on while the robot cleans or mows. Turning it on starts the robot, turning it off sends it back to its dock. Needs camera.ui 2.5.2.
-- **TVs and projectors show in Home.** Each is a TV of its own with power, inputs, volume and mute, and play and pause from the Control Center remote. Pair it with the QR code or PIN under the TV's name in the HomeKit plugin settings. Speakers and receivers stay out of Home. Needs camera.ui 2.5.2.
+- **TVs and projectors show in Home.** Each is a TV of its own with power, inputs, volume and mute, and play and pause from the Control Center remote. Inputs can be hidden and renamed in Home. Pair it with the QR code or PIN under the TV's name in the HomeKit plugin settings. A media player that doesn't say what it is, such as a TV from the Cast integration of Home Assistant, comes in as a TV too. Speakers and receivers stay out of Home. Needs camera.ui 2.5.2.
 - **A jammed lock shows as jammed in Home.** Before, Home showed its state as unknown. Needs camera.ui 2.5.2.
 - **Buttons, access readers, air quality sensors, glass break sensors, chimes and displays show in Home.** A button triggers Home automations, access readers and glass break sensors show as contact sensors, a chime rings from a switch and a display gets a switch per preset. Needs camera.ui 2.5.2.
 - **Carbon monoxide, carbon dioxide, illuminance and vibration sensors reach Home.** The plugin knew them since 1.2.3, but camera.ui never handed them over.
 - **A security system offers only the modes it has.** Home leaves out the arm modes the alarm system lacks, and a light dims only within its range.
+- **Cameras with a long name can be paired.** Such a camera never showed up in the Home app.
+- **Names in Home keep a leading digit or umlaut.** A sensor named "1st Floor" or "Überdachung" showed up as "st Floor" and "berdachung".
+- **Smaller fixes.**
+  - A camera taken off the plugin right after it was added, or added right after it was taken off, no longer stays behind in Home
+  - A bridge that failed to start comes back with the next change to its settings instead of waiting for a restart of the plugin
 
 ## [1.3.8]
 

@@ -6,6 +6,8 @@ export interface PluginStorageValues {
   bridgeAdvertiser: string;
   bridgeDevices?: Record<string, BridgedDeviceIdentity>;
   televisions?: Record<string, TelevisionIdentity>;
+  televisionInputs?: Record<string, TelevisionInputs>;
+  hiddenZones?: string[];
   seenInstanceId?: string;
 }
 
@@ -20,6 +22,14 @@ export interface TelevisionIdentity {
   republishId: string;
   seenInstanceId?: string;
 }
+
+export interface TelevisionInput {
+  id: number;
+  hidden?: boolean;
+  name?: string;
+}
+
+export type TelevisionInputs = Record<string, TelevisionInput>;
 
 export interface CameraStorageValues {
   accessoryPin: string;

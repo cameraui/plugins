@@ -3,7 +3,7 @@ import { generateValidAccessoryName, isBatteryInfo, isValveControl } from '../ut
 import { addSensorServices, bindIrrigationSystem, displayUnits, isIrrigation, sensorCategory } from './sensorAccessory.js';
 
 import type { LoggerService, SensorLike, UnitSystem } from '@camera.ui/sdk';
-import type { IrrigationZone, SensorServiceBinding } from './sensorAccessory.js';
+import type { IrrigationZone, SensorServiceBinding, ZoneSettings } from './sensorAccessory.js';
 
 export class BridgedAccessory {
   public readonly accessory: Accessory;
@@ -17,6 +17,7 @@ export class BridgedAccessory {
     sensor: SensorLike,
     private logger: LoggerService,
     private unitSystem: UnitSystem,
+    private zoneSettings: ZoneSettings,
   ) {
     this.accessory = new Accessory(accessoryName(sensor), accessoryUUID);
     this.accessory.on(AccessoryEventTypes.IDENTIFY, () => logger.debug(`${this.accessory.displayName} identified!`));
@@ -97,7 +98,7 @@ export class BridgedAccessory {
     });
 
     if (zones.length) {
-      const system = bindIrrigationSystem(this.accessory, zones, name, this.logger);
+      const system = bindIrrigationSystem(this.accessory, zones, name, this.zoneSettings, this.logger);
       this.bindings.push(system);
       mainService = system.services[0];
     }

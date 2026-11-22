@@ -202,6 +202,11 @@ export interface IrrigationZone {
   service: Service;
 }
 
+export interface ZoneSettings {
+  hidden(zoneId: string): boolean;
+  setHidden(zoneId: string, hidden: boolean): void;
+}
+
 const PRESS_EVENTS: Record<string, number> = {
   [ButtonPress.Single]: Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS,
   [ButtonPress.Double]: Characteristic.ProgrammableSwitchEvent.DOUBLE_PRESS,
@@ -784,7 +789,7 @@ export function propertySpec(type: string, specs: Readonly<Record<string, Sensor
   return specs[property] ?? sensorMeta(type)?.properties[property];
 }
 
-export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone[], name: string, logger: LoggerService): SensorServiceBinding {
+export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone[], name: string, settings: ZoneSettings, logger: LoggerService): SensorServiceBinding {
   const service = accessory.addService(Service.IrrigationSystem, name);
   const active = service.getCharacteristic(Characteristic.Active);
   const inUse = service.getCharacteristic(Characteristic.InUse);
@@ -792,9 +797,14 @@ export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone
   service.getCharacteristic(Characteristic.ProgramMode).updateValue(Characteristic.ProgramMode.NO_PROGRAM_SCHEDULED);
 
   for (const zone of zones) {
-    zone.service.getCharacteristic(Characteristic.IsConfigured).updateValue(Characteristic.IsConfigured.CONFIGURED);
+    const configured = zone.service.getCharacteristic(Characteristic.IsConfigured);
+    configured.updateValue(settings.hidden(zone.valve.id) ? Characteristic.IsConfigured.NOT_CONFIGURED : Characteristic.IsConfigured.CONFIGURED);
+    configured.onSet((value: CharacteristicValue) => {
+      settings.setHidden(zone.valve.id, value === Characteristic.IsConfigured.NOT_CONFIGURED);
+    });
     service.addLinkedService(zone.service);
   }
+  positionZones(zones);
 
   const show = (): void => {
     active.updateValue(valves.some(isValveOpen) ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
@@ -1426,6 +1436,18 @@ function isValveInUse(sensor: ValveControlLike): boolean {
   // a moving valve keeps its start, so Home shows it starting or stopping
   const state = sensor.getValue(ValveProperty.CurrentState);
   return state === ValveState.Open || state === ValveState.Closing;
+}
+
+function positionZones(zones: IrrigationZone[]): void {
+  // zones without an index follow the numbered ones, ordered by name
+  const unindexed = zones
+    .filter(({ valve }) => !valve.getValue(ValveProperty.Index))
+    .sort((a, b) => a.service.displayName.localeCompare(b.service.displayName, 'en', { numeric: true }) || a.valve.id.localeCompare(b.valve.id));
+  let position = Math.max(0, ...zones.map(({ valve }) => valve.getValue(ValveProperty.Index) ?? 0));
+  for (const { service } of unindexed) {
+    const label = service.getCharacteristic(Characteristic.ServiceLabelIndex);
+    label.updateValue(clampToProps(label, ++position));
+  }
 }
 
 function bindValveService(

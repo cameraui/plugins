@@ -6,6 +6,7 @@ import { generateValidAccessoryName } from '../utils/utils.js';
 
 import type { Disposable, LoggerService, MediaPlayerControlLike, SensorPropertyChoice } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
+import type { TelevisionInput, TelevisionInputs } from '../types.js';
 
 const VOLUME_STEP = 5;
 const MAX_INPUTS = 96;
@@ -42,6 +43,7 @@ export class TelevisionServices {
   private inputs: Service[] = [];
   private inputLayout?: string;
   private sources: SensorPropertyChoice[] = [];
+  private inputSettings: TelevisionInputs;
   private activePerms: Perms[];
   private targetPerms: Perms[];
   private subscriptions: Disposable[];
@@ -50,8 +52,11 @@ export class TelevisionServices {
     private accessory: Accessory,
     private player: MediaPlayerControlLike,
     private name: string,
+    inputSettings: TelevisionInputs,
+    private saveInputs: (inputs: TelevisionInputs) => void,
     logger: LoggerService,
   ) {
+    this.inputSettings = { ...inputSettings };
     this.television = accessory.addService(Service.Television, name);
     this.television.setPrimaryService();
     this.television.updateCharacteristic(Characteristic.ConfiguredName, name);
@@ -70,7 +75,7 @@ export class TelevisionServices {
       });
 
     this.television.getCharacteristic(Characteristic.ActiveIdentifier).onSet(async (identifier: CharacteristicValue) => {
-      const source = this.sources[Number(identifier) - 1];
+      const source = this.sources.find((choice) => this.inputOf(choice).id === Number(identifier));
       if (source) await player.updateValue(MediaPlayerProperty.Source, source.value);
     });
 
@@ -135,16 +140,52 @@ export class TelevisionServices {
 
     this.inputs.forEach((input) => this.accessory.removeService(input));
     this.sources = sources;
-    this.inputs = sources.map((source, index) => {
-      const input = this.accessory.addService(Service.InputSource, generateValidAccessoryName(`${this.name} ${source.label}`), `source:${source.value}`);
-      input.updateCharacteristic(Characteristic.Identifier, index + 1);
-      input.updateCharacteristic(Characteristic.ConfiguredName, source.label);
-      input.updateCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED);
-      input.updateCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN);
-      input.updateCharacteristic(Characteristic.InputSourceType, inputType(source));
-      this.television.addLinkedService(input);
-      return input;
-    });
+    this.numberInputs(sources);
+    this.inputs = sources.map((source) => this.addInput(source));
+  }
+
+  private numberInputs(sources: SensorPropertyChoice[]): void {
+    // Home ties an input's name and visibility to its identifier, so a source keeps its number
+    const fresh = sources.filter((source) => !this.inputSettings[String(source.value)]);
+    if (!fresh.length) return;
+
+    let id = Math.max(0, ...Object.values(this.inputSettings).map((input) => input.id));
+    for (const source of fresh) this.inputSettings[String(source.value)] = { id: ++id };
+    this.saveInputs(this.inputSettings);
+  }
+
+  private addInput(source: SensorPropertyChoice): Service {
+    const settings = this.inputOf(source);
+    const visibility = settings.hidden ? Characteristic.CurrentVisibilityState.HIDDEN : Characteristic.CurrentVisibilityState.SHOWN;
+    const input = this.accessory.addService(Service.InputSource, generateValidAccessoryName(`${this.name} ${source.label}`), `source:${source.value}`);
+    input.updateCharacteristic(Characteristic.Identifier, settings.id);
+    input.updateCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED);
+    input.updateCharacteristic(Characteristic.CurrentVisibilityState, visibility);
+    input.updateCharacteristic(Characteristic.InputSourceType, inputType(source));
+    input
+      .getCharacteristic(Characteristic.ConfiguredName)
+      .updateValue(settings.name ?? source.label)
+      .onSet((name: CharacteristicValue) => {
+        this.updateInput(source, { name: name === source.label ? undefined : (name as string) });
+      });
+    input
+      .getCharacteristic(Characteristic.TargetVisibilityState)
+      .updateValue(visibility)
+      .onSet((target: CharacteristicValue) => {
+        input.updateCharacteristic(Characteristic.CurrentVisibilityState, target);
+        this.updateInput(source, { hidden: target === Characteristic.TargetVisibilityState.HIDDEN });
+      });
+    this.television.addLinkedService(input);
+    return input;
+  }
+
+  private inputOf(source: SensorPropertyChoice): TelevisionInput {
+    return this.inputSettings[String(source.value)];
+  }
+
+  private updateInput(source: SensorPropertyChoice, change: Partial<TelevisionInput>): void {
+    this.inputSettings[String(source.value)] = { ...this.inputOf(source), ...change };
+    this.saveInputs(this.inputSettings);
   }
 
   private layoutSpeaker(): void {
@@ -159,7 +200,7 @@ export class TelevisionServices {
   }
 
   private addSpeaker(volume: boolean, mute: boolean): Service {
-    const speaker = this.accessory.addService(Service.TelevisionSpeaker, `${this.name} Speaker`);
+    const speaker = this.accessory.addService(Service.TelevisionSpeaker, generateValidAccessoryName(`${this.name} Speaker`));
     const muted = speaker.getCharacteristic(Characteristic.Mute);
     if (mute) {
       muted.onSet(async (value: CharacteristicValue) => {
@@ -191,7 +232,8 @@ export class TelevisionServices {
     const source = this.player.getValue(MediaPlayerProperty.Source);
 
     this.television.updateCharacteristic(Characteristic.Active, on ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE);
-    this.television.updateCharacteristic(Characteristic.ActiveIdentifier, this.sources.findIndex((choice) => String(choice.value) === source) + 1);
+    const active = this.sources.find((choice) => String(choice.value) === source);
+    this.television.updateCharacteristic(Characteristic.ActiveIdentifier, active ? this.inputOf(active).id : 0);
     this.television.updateCharacteristic(Characteristic.CurrentMediaState, (state && MEDIA_STATES[state]) ?? Characteristic.CurrentMediaState.STOP);
     this.television.updateCharacteristic(
       Characteristic.TargetMediaState,
