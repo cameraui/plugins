@@ -40,6 +40,8 @@ export const contract: PluginContract = {
     SensorType.Humidifier,
     SensorType.AirPurifier,
     SensorType.WaterHeater,
+    SensorType.Vacuum,
+    SensorType.LawnMower,
     SensorType.SecuritySystem,
     SensorType.Switch,
     SensorType.Outlet,

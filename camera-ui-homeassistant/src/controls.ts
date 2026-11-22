@@ -19,6 +19,10 @@ import {
   HumidifierControl,
   HumidifierKind,
   HumidifierProperty,
+  LawnMowerActivity,
+  LawnMowerCommand,
+  LawnMowerControl,
+  LawnMowerProperty,
   LightCapability,
   LightColorMode,
   LightControl,
@@ -44,6 +48,11 @@ import {
   ThermostatControl,
   ThermostatMode,
   ThermostatProperty,
+  VacuumActivity,
+  VacuumCapability,
+  VacuumCommand,
+  VacuumControl,
+  VacuumProperty,
   ValveCapability,
   ValveControl,
   ValveKind,
@@ -73,6 +82,8 @@ export type ControlKind =
   | 'humidifier'
   | 'airPurifier'
   | 'waterHeater'
+  | 'vacuum'
+  | 'lawnMower'
   | 'securitySystem'
   | 'switch'
   | 'outlet'
@@ -89,7 +100,7 @@ const ARM_FEATURES: [number, SecuritySystemState][] = [
 
 const HA_COLOR_MODES = new Set(['hs', 'xy', 'rgb', 'rgbw', 'rgbww']);
 
-// the EntityFeature bits of Home Assistant's cover, climate, fan, valve, humidifier and water heater
+// the EntityFeature bits of Home Assistant's cover, climate, fan, valve, humidifier, water heater, vacuum and lawn mower
 const COVER_FEATURES: [number, CoverCapability][] = [
   [4, CoverCapability.Position],
   [8, CoverCapability.Stop],
@@ -120,6 +131,23 @@ const PURIFIER_FEATURES: [number, AirPurifierCapability][] = [
 ];
 
 const WATER_HEATER_FEATURES: [number, WaterHeaterCapability][] = [[4, WaterHeaterCapability.Away]];
+
+const VACUUM_FEATURES: [number, VacuumCapability][] = [[32, VacuumCapability.FanSpeed]];
+
+const VACUUM_COMMANDS: [number, VacuumCommand][] = [
+  [8192, VacuumCommand.Start],
+  [4, VacuumCommand.Pause],
+  [8, VacuumCommand.Stop],
+  [16, VacuumCommand.Dock],
+  [512, VacuumCommand.Locate],
+  [1024, VacuumCommand.Spot],
+];
+
+const LAWN_MOWER_COMMANDS: [number, LawnMowerCommand][] = [
+  [1, LawnMowerCommand.Start],
+  [2, LawnMowerCommand.Pause],
+  [4, LawnMowerCommand.Dock],
+];
 
 const HA_COVER_STATES: Record<string, CoverState> = {
   open: CoverState.Open,
@@ -563,11 +591,7 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
     const capabilities = supported(attributes.supported_features ?? 0, WATER_HEATER_FEATURES);
     if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
 
-    if (Array.isArray(attributes.operation_list)) {
-      const modes = attributes.operation_list.filter(isWaterHeaterMode);
-      // the host drops an empty list with a warning
-      this.setPropertySpec(WaterHeaterProperty.Mode, modes.length ? { values: modes } : undefined);
-    }
+    if (Array.isArray(attributes.operation_list)) this.setPropertySpec(WaterHeaterProperty.Mode, enumValues(attributes.operation_list.filter(isWaterHeaterMode)));
     const range = this.temperatures.range(attributes);
     if (!range) return;
     // the host drops a limit outside the type's range
@@ -576,6 +600,103 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
       min: Math.max(range.min, WATER_TEMPERATURE?.min ?? -Infinity),
       max: Math.min(range.max, WATER_TEMPERATURE?.max ?? Infinity),
     });
+  }
+}
+
+export class HaVacuumControl extends VacuumControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state, attributes }: HaState): void {
+    this.offerFeatures(attributes);
+    if (isVacuumActivity(state)) this.setActivity(state);
+    if (typeof attributes.fan_speed === 'string') this.writeStates({ [VacuumProperty.FanSpeed]: attributes.fan_speed });
+  }
+
+  override async start(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Start);
+    await super.start();
+  }
+
+  override async pause(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Pause);
+    await super.pause();
+  }
+
+  override async stop(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Stop);
+    await super.stop();
+  }
+
+  override async dock(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Dock);
+    await super.dock();
+  }
+
+  override async locate(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Locate);
+    await super.locate();
+  }
+
+  override async spot(): Promise<void> {
+    await this.command(VACUUM_COMMAND, VacuumCommand.Spot);
+    await super.spot();
+  }
+
+  override async setFanSpeed(value: string): Promise<void> {
+    await this.command(VACUUM_FAN_SPEED, value);
+    await super.setFanSpeed(value);
+  }
+
+  private offerFeatures({ supported_features: features = 0, fan_speed_list: speeds }: HaStateAttributes): void {
+    this.setPropertySpec(VacuumProperty.Command, enumValues(supported(features, VACUUM_COMMANDS)));
+    const fanSpeeds = Array.isArray(speeds) ? speeds.map(String) : [];
+    const capabilities = fanSpeeds.length ? supported(features, VACUUM_FEATURES) : [];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    this.setPropertySpec(VacuumProperty.FanSpeed, capabilities.includes(VacuumCapability.FanSpeed) ? choices(fanSpeeds) : undefined);
+  }
+}
+
+export class HaLawnMowerControl extends LawnMowerControl {
+  constructor(
+    name: string,
+    nativeId: string,
+    private readonly command: CommandFn,
+  ) {
+    super(name, importOptions(nativeId));
+  }
+
+  writeStates(partial: Record<string, unknown>): void {
+    this._writeState(partial);
+  }
+
+  apply({ state, attributes }: HaState): void {
+    this.setPropertySpec(LawnMowerProperty.Command, enumValues(supported(attributes.supported_features ?? 0, LAWN_MOWER_COMMANDS)));
+    if (isLawnMowerActivity(state)) this.setActivity(state);
+  }
+
+  override async start(): Promise<void> {
+    await this.command(LAWN_MOWER_COMMAND, LawnMowerCommand.Start);
+    await super.start();
+  }
+
+  override async pause(): Promise<void> {
+    await this.command(LAWN_MOWER_COMMAND, LawnMowerCommand.Pause);
+    await super.pause();
+  }
+
+  override async dock(): Promise<void> {
+    await this.command(LAWN_MOWER_COMMAND, LawnMowerCommand.Dock);
+    await super.dock();
   }
 }
 
@@ -707,6 +828,8 @@ export type HaControl =
   | HaHumidifierControl
   | HaAirPurifierControl
   | HaWaterHeaterControl
+  | HaVacuumControl
+  | HaLawnMowerControl
   | HaSecuritySystem
   | HaSwitchControl
   | HaOutletControl
@@ -726,6 +849,8 @@ export function controlKindForEntity(state: HaState): ControlKind | undefined {
   if (domain === 'scene' || domain === 'script') return 'scene';
   if (domain === 'humidifier') return 'humidifier';
   if (domain === 'water_heater') return 'waterHeater';
+  if (domain === 'vacuum') return 'vacuum';
+  if (domain === 'lawn_mower') return 'lawnMower';
   if (domain === 'alarm_control_panel') return 'securitySystem';
   if (domain === 'switch' && deviceClass === 'outlet') return 'outlet';
   if (domain === 'switch' || domain === 'input_boolean') return 'switch';
@@ -795,6 +920,14 @@ export function applyControlState(kind: ControlKind, control: HaControl, state: 
       if (control instanceof HaWaterHeaterControl) control.apply(state);
       break;
     }
+    case 'vacuum': {
+      if (control instanceof HaVacuumControl) control.apply(state);
+      break;
+    }
+    case 'lawnMower': {
+      if (control instanceof HaLawnMowerControl) control.apply(state);
+      break;
+    }
     case 'securitySystem': {
       const map: Record<string, SecuritySystemState> = {
         armed_home: SecuritySystemState.StayArm,
@@ -862,6 +995,9 @@ const PURIFIER_CHILD_LOCK: string = AirPurifierProperty.ChildLock;
 const WATER_HEATER_MODE: string = WaterHeaterProperty.Mode;
 const WATER_HEATER_TARGET: string = WaterHeaterProperty.TargetTemperature;
 const WATER_HEATER_AWAY: string = WaterHeaterProperty.Away;
+const VACUUM_COMMAND: string = VacuumProperty.Command;
+const VACUUM_FAN_SPEED: string = VacuumProperty.FanSpeed;
+const LAWN_MOWER_COMMAND: string = LawnMowerProperty.Command;
 const SECURITY_TARGET: string = SecuritySystemProperty.TargetState;
 const SWITCH_ON: string = SwitchProperty.On;
 const OUTLET_ON: string = OutletProperty.On;
@@ -927,6 +1063,30 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
       if (property === WATER_HEATER_TARGET) return { domain: 'water_heater', service: 'set_temperature', data: { ...data, temperature: value } };
       if (property === WATER_HEATER_AWAY) return { domain: 'water_heater', service: 'set_away_mode', data: { ...data, away_mode: value } };
       return undefined;
+    case 'vacuum': {
+      if (property === VACUUM_FAN_SPEED) return { domain: 'vacuum', service: 'set_fan_speed', data: { ...data, fan_speed: value } };
+      if (property !== VACUUM_COMMAND) return undefined;
+      const services: Record<string, string> = {
+        [VacuumCommand.Start]: 'start',
+        [VacuumCommand.Pause]: 'pause',
+        [VacuumCommand.Stop]: 'stop',
+        [VacuumCommand.Dock]: 'return_to_base',
+        [VacuumCommand.Locate]: 'locate',
+        [VacuumCommand.Spot]: 'clean_spot',
+      };
+      const service = services[value as string];
+      return service ? { domain: 'vacuum', service, data } : undefined;
+    }
+    case 'lawnMower': {
+      if (property !== LAWN_MOWER_COMMAND) return undefined;
+      const services: Record<string, string> = {
+        [LawnMowerCommand.Start]: 'start_mowing',
+        [LawnMowerCommand.Pause]: 'pause',
+        [LawnMowerCommand.Dock]: 'dock',
+      };
+      const service = services[value as string];
+      return service ? { domain: 'lawn_mower', service, data } : undefined;
+    }
     case 'securitySystem': {
       if (property !== SECURITY_TARGET) return undefined;
       const services: Record<number, string> = {
@@ -988,6 +1148,10 @@ export function createControl(kind: ControlKind, name: string, nativeId: string,
       return new HaAirPurifierControl(name, nativeId, command);
     case 'waterHeater':
       return new HaWaterHeaterControl(name, nativeId, command);
+    case 'vacuum':
+      return new HaVacuumControl(name, nativeId, command);
+    case 'lawnMower':
+      return new HaLawnMowerControl(name, nativeId, command);
     case 'securitySystem':
       return new HaSecuritySystem(name, nativeId, command);
     case 'switch':
@@ -1080,6 +1244,19 @@ function isThermostatMode(value: unknown): value is ThermostatMode {
 
 function isWaterHeaterMode(value: unknown): value is WaterHeaterMode {
   return Object.values(WaterHeaterMode).some((mode) => mode === value);
+}
+
+function isVacuumActivity(value: unknown): value is VacuumActivity {
+  return Object.values(VacuumActivity).some((activity) => activity === value);
+}
+
+function isLawnMowerActivity(value: unknown): value is LawnMowerActivity {
+  return Object.values(LawnMowerActivity).some((activity) => activity === value);
+}
+
+function enumValues(values: string[]): PropertySpecOverride | undefined {
+  // the host drops an empty list with a warning
+  return values.length ? { values } : undefined;
 }
 
 function speedStep(step: unknown): PropertySpecOverride | undefined {

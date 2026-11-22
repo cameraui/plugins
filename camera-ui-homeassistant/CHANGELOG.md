@@ -11,6 +11,7 @@
 - **Fans, valves, scenes and scripts come in.** A fan keeps its speeds, direction, oscillation and presets. Water and gas valves open and close, and move to a position when Home Assistant offers it. Scenes and scripts come in as scenes, running one in camera.ui runs it in Home Assistant.
 - **Humidifiers come in.** Humidifiers and dehumidifiers turn on and off from camera.ui and keep their target humidity and modes. They show the humidity they measure and whether they are working, when Home Assistant reports it.
 - **Air purifiers and water heaters come in.** A fan whose device reports its filter life comes in as an air purifier, with its speed, presets, auto mode, filter life and child lock. Purifiers you adopted as fans before stay fans. Water heaters keep their modes, target temperature and away mode.
+- **Robot vacuums and lawn mowers come in.** They show what they are doing and take the commands they have in Home Assistant: a vacuum starts, pauses, stops, returns to its dock, beeps to be found and cleans a spot, a mower starts, pauses and returns to its dock. A vacuum keeps its fan speeds.
 - **A jammed lock shows as jammed.** Before, it showed an unknown state.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
