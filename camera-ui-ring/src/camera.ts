@@ -1,4 +1,4 @@
-import { RingBatteryInfo, RingDoorbellTrigger, RingLightControl, RingMotionSensor, RingSirenControl } from './sensors.js';
+import { RingBatteryInfo, RingDoorbellTrigger, RingInHomeChime, RingLightControl, RingMotionSensor, RingSirenControl } from './sensors.js';
 
 import type { CameraDevice, LoggerService, Sensor, SnapshotInterface, StreamingInterface } from '@camera.ui/sdk';
 import type { RingCamera, RingRestClient } from './ring-client-api.js';
@@ -96,6 +96,7 @@ export class Camera {
     if (this.ringCamera.hasLight) await this.addSensor(new RingLightControl(this.ringCamera, this.cameraLogger));
     if (this.ringCamera.hasSiren) await this.addSensor(new RingSirenControl(this.ringCamera, this.cameraLogger));
     if (this.ringCamera.isDoorbot) await this.addSensor(new RingDoorbellTrigger(this.ringCamera));
+    if (this.ringCamera.hasInHomeDoorbell) await this.addSensor(new RingInHomeChime(this.ringCamera, this.cameraLogger));
   }
 
   private async addSensor<T extends object>(sensor: Sensor<T>): Promise<void> {

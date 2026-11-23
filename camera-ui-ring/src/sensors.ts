@@ -1,4 +1,4 @@
-import { BatteryCapability, BatteryInfo, ChargingState, DoorbellTrigger, LightControl, MotionSensor, SirenControl } from '@camera.ui/sdk';
+import { BatteryCapability, BatteryInfo, ChargingState, DoorbellTrigger, LightControl, MotionSensor, SirenControl, SwitchControl } from '@camera.ui/sdk';
 
 import type { LoggerService } from '@camera.ui/sdk';
 import type { RingCamera } from './ring-client-api.js';
@@ -6,6 +6,8 @@ import type { RingCamera } from './ring-client-api.js';
 interface Unsubscribable {
   unsubscribe(): void;
 }
+
+const LIGHT_HOLD_MS = 30_000; // ring reports the old light state for a while after a switch
 
 export class RingMotionSensor extends MotionSensor {
   private ringCamera: RingCamera;
@@ -65,6 +67,7 @@ export class RingBatteryInfo extends BatteryInfo {
 export class RingLightControl extends LightControl {
   private ringCamera: RingCamera;
   private subscriptions: Unsubscribable[] = [];
+  private heldUntil = 0;
 
   constructor(
     ringCamera: RingCamera,
@@ -75,23 +78,9 @@ export class RingLightControl extends LightControl {
   }
 
   protected override onStart(): void {
-    if (this.ringCamera.data.led_status) {
-      if (this.ringCamera.data.led_status === 'on') {
-        super.setOn();
-      } else {
-        super.setOff();
-      }
-    }
-
     this.subscriptions.push(
       this.ringCamera.onData.subscribe((data) => {
-        if (data.led_status) {
-          if (data.led_status === 'on') {
-            super.setOn();
-          } else {
-            super.setOff();
-          }
-        }
+        this.sync(data.led_status);
       }),
     );
   }
@@ -104,6 +93,7 @@ export class RingLightControl extends LightControl {
   override async setOn(): Promise<void> {
     try {
       await this.ringCamera.setLight(true);
+      this.heldUntil = Date.now() + LIGHT_HOLD_MS;
       await super.setOn();
     } catch (error) {
       this.logger.error('Could not turn on the Ring light:', error);
@@ -113,10 +103,17 @@ export class RingLightControl extends LightControl {
   override async setOff(): Promise<void> {
     try {
       await this.ringCamera.setLight(false);
+      this.heldUntil = Date.now() + LIGHT_HOLD_MS;
       await super.setOff();
     } catch (error) {
       this.logger.error('Could not turn off the Ring light:', error);
     }
+  }
+
+  private sync(status: string | undefined): void {
+    if (!status || Date.now() < this.heldUntil) return;
+    if (status === 'on') super.setOn();
+    else super.setOff();
   }
 }
 
@@ -174,6 +171,49 @@ export class RingSirenControl extends SirenControl {
       await super.setInactive();
     } catch (error) {
       this.logger.error('Could not turn off the Ring siren:', error);
+    }
+  }
+}
+
+export class RingInHomeChime extends SwitchControl {
+  private subscriptions: Unsubscribable[] = [];
+
+  constructor(
+    private readonly ringCamera: RingCamera,
+    private readonly logger: LoggerService,
+  ) {
+    super('Ring In-Home Chime');
+  }
+
+  protected override onStart(): void {
+    this.subscriptions.push(
+      this.ringCamera.onInHomeDoorbellStatus.subscribe((enabled) => {
+        if (enabled) super.setOn();
+        else super.setOff();
+      }),
+    );
+  }
+
+  protected override onStop(): void {
+    this.subscriptions.forEach((sub) => sub.unsubscribe());
+    this.subscriptions = [];
+  }
+
+  override async setOn(): Promise<void> {
+    try {
+      await this.ringCamera.setInHomeDoorbell(true);
+      await super.setOn();
+    } catch (error) {
+      this.logger.error('Could not turn on the in-home chime:', error);
+    }
+  }
+
+  override async setOff(): Promise<void> {
+    try {
+      await this.ringCamera.setInHomeDoorbell(false);
+      await super.setOff();
+    } catch (error) {
+      this.logger.error('Could not turn off the in-home chime:', error);
     }
   }
 }

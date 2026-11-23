@@ -1,5 +1,11 @@
 ## [1.2.9]
 
+**Needs camera.ui 2.5.2.**
+
+- **Ring Alarm, Smart Lighting, chimes and intercoms on the Sensors page.** Each Ring device can be adopted as one device with its sensors and battery: contact, motion, glass break, flood, freeze, smoke and CO sensors, locks, lights, switches, outlets, fans and water valves. The Ring Alarm arms, disarms and sounds its siren, a chime plays its tones and can be snoozed, an intercom rings and opens the door.
+- **The location mode as a security system.** Where Ring offers Home, Away and Disarmed without a Ring Alarm, the mode can be adopted on the Sensors page and switched from camera.ui.
+- **A switch for the in-home chime.** Doorbells connected to a mechanical or digital chime can turn it off and on.
+- **The light switch no longer jumps back for a moment after you switch it.**
 - **Doorbells without a wired chime report rings.** Before, only a doorbell connected to a mechanical or digital chime got a doorbell sensor.
 - **Charging and low battery stay current.** They only updated when the battery level changed, and the low battery warning stayed on while charging.
 - **Errors of the light and the siren show in the camera's log.**

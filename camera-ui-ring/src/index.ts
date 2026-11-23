@@ -1,34 +1,42 @@
 import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 import { createHash, randomBytes } from 'node:crypto';
 
+import { RingAccessories } from './accessories.js';
 import { Camera } from './camera.js';
 import { RingApi, RingRestClient } from './ring-client-api.js';
 
 import type {
+  AdoptedSensor,
   CameraConfig,
   CameraDevice,
   DeviceStorage,
   DiscoveredCamera,
+  DiscoveredSensor,
   DiscoveryProvider,
   FormSubmitResponse,
   JsonSchema,
   JsonSchemaWithoutCallbacks,
   LoggerService,
   PluginAPI,
+  Sensor,
+  SensorDiscoveryProvider,
 } from '@camera.ui/sdk';
 import type { RingCamera } from './ring-client-api.js';
 import type { RingHome, StorageValues } from './types.js';
 
-export default class RingPlugin extends BasePlugin<StorageValues> implements DiscoveryProvider {
+export default class RingPlugin extends BasePlugin<StorageValues> implements DiscoveryProvider, SensorDiscoveryProvider {
   private ringCameras = new Map<string, Camera>();
   private discoveredRingCameras = new Map<string, RingCamera>();
   private existingCameras = new Map<string, CameraDevice>();
 
   private restClients = new Map<string, RingRestClient>();
   private ringConnections = new Map<string, RingApi>();
+  private accessories: RingAccessories;
 
   constructor(logger: LoggerService, api: PluginAPI, storage: DeviceStorage<StorageValues>) {
     super(logger, api, storage);
+
+    this.accessories = new RingAccessories({ logger, polling: () => this.storage.values.polling ?? true });
 
     this.api.on(API_EVENT.FINISH_LAUNCHING, this.start.bind(this));
     this.api.on(API_EVENT.SHUTDOWN, this.stop.bind(this));
@@ -239,6 +247,24 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
     return config;
   }
 
+  public async onDiscoverSensors(): Promise<DiscoveredSensor[]> {
+    return this.accessories.discover();
+  }
+
+  public async configureAdoptedSensors(records: AdoptedSensor[]): Promise<Sensor<any, any, any>[]> {
+    return records.flatMap((record) => this.accessories.adopt(record) ?? []);
+  }
+
+  public async onSensorAdopted(record: AdoptedSensor): Promise<Sensor<any, any, any>> {
+    const sensor = this.accessories.adopt(record);
+    if (!sensor) throw new Error(`"${record.name}" is not a sensor of this plugin`);
+    return sensor;
+  }
+
+  public async onSensorUnadopted(nativeId: string): Promise<void> {
+    this.accessories.unadopt(nativeId);
+  }
+
   private async start(): Promise<void> {
     if (this.storage.values.token) {
       try {
@@ -256,6 +282,7 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
   }
 
   private closeConnections(): void {
+    this.accessories.disconnect();
     this.discoveredRingCameras.clear();
     this.ringConnections.forEach((ringApi) => ringApi.disconnect());
     this.ringConnections.clear();
@@ -283,6 +310,7 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
         let api = this.ringConnections.get(home.name);
 
         if (api) {
+          this.accessories.disconnect();
           api.disconnect();
           this.ringConnections.delete(home.name);
         }
@@ -313,11 +341,20 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
 
         const ringCameras = await api.getCameras();
         await this.updateDiscoveredCameras(ringCameras);
+        this.loadAccessories(home, api);
       } else {
         throw new Error('No refresh token, please login again!');
       }
     } catch (error: any) {
       this.logger.error(home.name, error);
+    }
+  }
+
+  private async loadAccessories(home: RingHome, api: RingApi): Promise<void> {
+    try {
+      await this.accessories.load(await api.getLocations());
+    } catch (error) {
+      this.logger.error(home.name, 'Could not load the Ring devices:', error);
     }
   }
 
