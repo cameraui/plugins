@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@mega-yfue/eufy-sdk": "file:../externals/eufy-sdk",
-    "@seydx/rtsp": "^2.1.11",
+    "@seydx/rtsp": "^2.1.12",
     "node-datachannel": "^0.33.6"
   },
   "devDependencies": {
