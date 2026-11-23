@@ -1,3 +1,7 @@
+## [1.2.11]
+
+- Cameras that camera.ui itself shares over ONVIF no longer show up among the discovered cameras
+
 ## [1.2.10]
 
 - Cameras that report a firmware version of plain digits, such as 1.10, can be added. Before, adding them failed with an error

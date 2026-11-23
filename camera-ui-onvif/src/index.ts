@@ -13,7 +13,7 @@ import type {
   LoggerService,
   PluginAPI,
 } from '@camera.ui/sdk';
-import type { Onvif } from '@seydx/onvif';
+import type { DiscoveryInfo, Onvif } from '@seydx/onvif';
 
 interface OnvifDiscoveredDevice {
   id: string;
@@ -24,6 +24,8 @@ interface OnvifDiscoveredDevice {
   username?: string;
   password?: string;
 }
+
+const GO2RTC = 'go2rtc';
 
 export default class OnvifPlugin extends BasePlugin implements DiscoveryProvider {
   private cameras = new Map<string, OnvifCamera>();
@@ -288,6 +290,10 @@ export default class OnvifPlugin extends BasePlugin implements DiscoveryProvider
   }
 
   private async processDiscoveredDevice(device: Onvif): Promise<void> {
+    if (isCameraUiExport(device.discoveryInfo)) {
+      return;
+    }
+
     const id = device.urn ?? `onvif-${device.hostname}-${device.port}`;
 
     if (this.discoveredDevices.has(id)) {
@@ -347,4 +353,8 @@ export default class OnvifPlugin extends BasePlugin implements DiscoveryProvider
       return `${protocol}://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${rest}`;
     }
   }
+}
+
+function isCameraUiExport(info: DiscoveryInfo | undefined): boolean {
+  return info?.hardware === GO2RTC || (info?.name === GO2RTC && info.location === 'github');
 }
