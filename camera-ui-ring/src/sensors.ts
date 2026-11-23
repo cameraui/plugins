@@ -1,5 +1,6 @@
 import { BatteryCapability, BatteryInfo, ChargingState, DoorbellTrigger, LightControl, MotionSensor, SirenControl } from '@camera.ui/sdk';
 
+import type { LoggerService } from '@camera.ui/sdk';
 import type { RingCamera } from './ring-client-api.js';
 
 interface Unsubscribable {
@@ -43,7 +44,7 @@ export class RingBatteryInfo extends BatteryInfo {
     this.updateFromRingCamera();
 
     this.subscriptions.push(
-      this.ringCamera.onBatteryLevel.subscribe(() => {
+      this.ringCamera.onData.subscribe(() => {
         this.updateFromRingCamera();
       }),
     );
@@ -56,16 +57,8 @@ export class RingBatteryInfo extends BatteryInfo {
 
   private updateFromRingCamera(): void {
     this.setLevel(this.ringCamera.batteryLevel ?? 100);
-
-    if (this.ringCamera.isCharging) {
-      this.setCharging(ChargingState.Charging);
-    } else if (this.ringCamera.hasLowBattery) {
-      this.setCharging(ChargingState.NotCharging);
-      this.setLow(true);
-    } else {
-      this.setCharging(ChargingState.NotCharging);
-      this.setLow(false);
-    }
+    this.setCharging(this.ringCamera.isCharging ? ChargingState.Charging : ChargingState.NotCharging);
+    this.setLow(this.ringCamera.hasLowBattery);
   }
 }
 
@@ -73,7 +66,10 @@ export class RingLightControl extends LightControl {
   private ringCamera: RingCamera;
   private subscriptions: Unsubscribable[] = [];
 
-  constructor(ringCamera: RingCamera) {
+  constructor(
+    ringCamera: RingCamera,
+    private readonly logger: LoggerService,
+  ) {
     super('Ring Light');
     this.ringCamera = ringCamera;
   }
@@ -109,8 +105,8 @@ export class RingLightControl extends LightControl {
     try {
       await this.ringCamera.setLight(true);
       await super.setOn();
-    } catch {
-      // ignore
+    } catch (error) {
+      this.logger.error('Could not turn on the Ring light:', error);
     }
   }
 
@@ -118,8 +114,8 @@ export class RingLightControl extends LightControl {
     try {
       await this.ringCamera.setLight(false);
       await super.setOff();
-    } catch {
-      // ignore
+    } catch (error) {
+      this.logger.error('Could not turn off the Ring light:', error);
     }
   }
 }
@@ -128,7 +124,10 @@ export class RingSirenControl extends SirenControl {
   private ringCamera: RingCamera;
   private subscriptions: Unsubscribable[] = [];
 
-  constructor(ringCamera: RingCamera) {
+  constructor(
+    ringCamera: RingCamera,
+    private readonly logger: LoggerService,
+  ) {
     super('Ring Siren');
     this.ringCamera = ringCamera;
   }
@@ -164,8 +163,8 @@ export class RingSirenControl extends SirenControl {
     try {
       await this.ringCamera.setSiren(true);
       await super.setActive();
-    } catch (err) {
-      console.error('Error activating Ring siren:', err);
+    } catch (error) {
+      this.logger.error('Could not turn on the Ring siren:', error);
     }
   }
 
@@ -173,8 +172,8 @@ export class RingSirenControl extends SirenControl {
     try {
       await this.ringCamera.setSiren(false);
       await super.setInactive();
-    } catch (err) {
-      console.error('Error deactivating Ring siren:', err);
+    } catch (error) {
+      this.logger.error('Could not turn off the Ring siren:', error);
     }
   }
 }

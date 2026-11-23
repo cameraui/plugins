@@ -1,3 +1,11 @@
+## [1.2.9]
+
+- **Doorbells without a wired chime report rings.** Before, only a doorbell connected to a mechanical or digital chime got a doorbell sensor.
+- **Charging and low battery stay current.** They only updated when the battery level changed, and the low battery warning stayed on while charging.
+- **Errors of the light and the siren show in the camera's log.**
+- **The log no longer shows your email and 2FA code when you log in.**
+- Fewer requests to Ring while Polling is on
+
 ## [1.2.8]
 
 **Needs camera.ui 2.5.0.**

@@ -297,7 +297,6 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
           ffmpegPath: await this.api.coreManager.getFFmpegPath(),
           locationIds: locationIds?.length ? locationIds : undefined,
           cameraStatusPollingSeconds: polling ? statusPollingSeconds : undefined,
-          locationModePollingSeconds: polling ? statusPollingSeconds : undefined,
           avoidSnapshotBatteryDrain: true,
         });
 
@@ -431,7 +430,7 @@ export default class RingPlugin extends BasePlugin<StorageValues> implements Dis
       this.restClients.set(homeName, restClients);
     }
 
-    this.logger.log(homeName, `Getting token for ${email} with code ${code}`);
+    this.logger.log(homeName, 'Getting token with the 2FA code');
 
     try {
       const authResponse = await restClients.getAuth(code);

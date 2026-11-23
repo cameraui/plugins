@@ -93,9 +93,9 @@ export class Camera {
   private async initializeSensors(): Promise<void> {
     await this.addSensor(new RingMotionSensor(this.ringCamera));
     if (this.ringCamera.hasBattery) await this.addSensor(new RingBatteryInfo(this.ringCamera));
-    if (this.ringCamera.hasLight) await this.addSensor(new RingLightControl(this.ringCamera));
-    if (this.ringCamera.hasSiren) await this.addSensor(new RingSirenControl(this.ringCamera));
-    if (this.ringCamera.hasInHomeDoorbell) await this.addSensor(new RingDoorbellTrigger(this.ringCamera));
+    if (this.ringCamera.hasLight) await this.addSensor(new RingLightControl(this.ringCamera, this.cameraLogger));
+    if (this.ringCamera.hasSiren) await this.addSensor(new RingSirenControl(this.ringCamera, this.cameraLogger));
+    if (this.ringCamera.isDoorbot) await this.addSensor(new RingDoorbellTrigger(this.ringCamera));
   }
 
   private async addSensor<T extends object>(sensor: Sensor<T>): Promise<void> {
