@@ -25,6 +25,7 @@ Official plugins for the camera.ui ecosystem.
 | [Rust Motion](camera-ui-rust-motion)         | `@camera.ui/camera-ui-rust-motion`     |
 | [SMTP](camera-ui-smtp)                       | `@camera.ui/camera-ui-smtp`            |
 | [Tuya](camera-ui-tuya)                       | `@camera.ui/camera-ui-tuya`            |
+| [UniFi Protect](camera-ui-unifi-protect)     | `@camera.ui/camera-ui-unifi-protect`   |
 | [WASM Motion](camera-ui-wasm-motion)         | `@camera.ui/camera-ui-wasm-motion`     |
 | [Wyze](camera-ui-wyze)                       | `@camera.ui/camera-ui-wyze`            |
 | [YAMNet Audio](camera-ui-audio-yamnet)       | `@camera.ui/camera-ui-audio-yamnet`    |

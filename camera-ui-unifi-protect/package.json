@@ -1,0 +1,69 @@
+{
+  "displayName": "UniFi Protect",
+  "name": "@camera.ui/camera-ui-unifi-protect",
+  "version": "0.1.0",
+  "description": "Integrates the cameras and doorbells of a UniFi Protect console into camera.ui, with live streams, snapshots, two-way audio, and motion, smart detection, audio and doorbell events.",
+  "author": "seydx (https://github.com/cameraui/plugins)",
+  "main": "./bundle/dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "rimraf dist && tsc",
+    "bundle": "npm run format && npm run lint && npm run build && cui bundle",
+    "bundle:dev": "npm run format && npm run lint && npm run build && cross-env MODE=development cui bundle",
+    "format": "prettier --write \"src/\" --ignore-unknown --no-error-on-unmatched-pattern",
+    "install-updates": "npm i --save --force",
+    "lint": "eslint --fix .",
+    "prepublishOnly": "node -e \"if(!process.env.SAFE_PUBLISH){console.error('Error: Please use @camera.ui/cli to publish the plugin:\\n  npm run publish:alpha\\n  npm run publish:beta\\n  npm run publish:latest\\n');process.exit(1)}\"",
+    "publish:alpha": "npm i --save --force && npm run bundle && cui publish --alpha",
+    "publish:beta": "npm i --save --force && npm run bundle && cui publish --beta",
+    "publish:latest": "npm i --save --force && npm run bundle && cui publish --latest",
+    "update": "updates -M npm,pypi,go,cargo,docker -u"
+  },
+  "dependencies": {
+    "@seydx/rtsp": "^2.1.12",
+    "unifi-protect": "^5.4.3"
+  },
+  "devDependencies": {
+    "@camera.ui/cli": "^0.1.11",
+    "@camera.ui/sdk": "^1.4.12",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "@types/node": "26.6.6",
+    "@typescript-eslint/parser": "^8.72.2",
+    "cross-env": "^10.1.0",
+    "eslint": "9.39.2",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "rimraf": "^6.1.4",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.72.2",
+    "updates": "^20.0.1"
+  },
+  "bugs": {
+    "url": "https://github.com/cameraui/plugins/issues"
+  },
+  "engines": {
+    "camera.ui": ">=2.5.2",
+    "node": ">=24.5.0"
+  },
+  "os": [],
+  "cpu": [],
+  "homepage": "https://github.com/cameraui/plugins/tree/main/camera-ui-unifi-protect#readme",
+  "keywords": [
+    "camera-ui-plugin",
+    "unifi",
+    "unifi-protect",
+    "ubiquiti",
+    "cameras",
+    "doorbell"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cameraui/plugins.git",
+    "directory": "camera-ui-unifi-protect"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "node-av": true
+  }
+}

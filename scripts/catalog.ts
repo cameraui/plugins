@@ -43,6 +43,7 @@ const CATEGORY_OVERRIDES: Record<string, Category> = {
   'camera-ui-rust-motion': 'detection',
   'camera-ui-smtp': 'detection',
   'camera-ui-tuya': 'camera-source',
+  'camera-ui-unifi-protect': 'camera-source',
   'camera-ui-wasm-motion': 'detection',
   'camera-ui-wyze': 'camera-source',
 };
