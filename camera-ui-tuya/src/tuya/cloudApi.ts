@@ -101,7 +101,7 @@ export class TuyaCloudApiClient {
 
       this.accessToken = response.result.access_token;
       this.refreshToken = response.result.refresh_token;
-      this.expireTime = response.t + response.result.expire_time; // seconds since epoch
+      this.expireTime = Math.floor(response.t / 1000) + response.result.expire_time;
     } finally {
       this.refreshingToken = false;
     }
