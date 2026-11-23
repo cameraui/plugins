@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { CAMERA_CATEGORIES } from './types.js';
+import { CAMERA_CATEGORIES, TuyaApiError } from './types.js';
 
 import type { Device } from './types.js';
 
@@ -96,7 +96,7 @@ export class TuyaCloudApiClient {
       const response = await this.request<TokenResponse>('GET', url, null);
 
       if (!response.success) {
-        throw new Error(response.msg ?? 'Failed to get token');
+        throw new TuyaApiError(response.msg ?? 'Failed to get token');
       }
 
       this.accessToken = response.result.access_token;
@@ -112,7 +112,7 @@ export class TuyaCloudApiClient {
     const response = await this.request<DeviceListResponse>('GET', url, null);
 
     if (!response.success) {
-      throw new Error(response.msg ?? 'Failed to get devices');
+      throw new TuyaApiError(response.msg ?? 'Failed to get devices');
     }
 
     return response.result

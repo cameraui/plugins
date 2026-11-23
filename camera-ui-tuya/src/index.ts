@@ -3,7 +3,7 @@ import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 import { Camera } from './camera.js';
 import { TuyaCloudApiClient } from './tuya/cloudApi.js';
 import { TuyaSmartApiClient } from './tuya/smartApi.js';
-import { AVAILABLE_REGIONS } from './tuya/types.js';
+import { AVAILABLE_REGIONS, TuyaApiError } from './tuya/types.js';
 
 import type {
   CameraConfig,
@@ -20,6 +20,8 @@ import type {
 import type { Device } from './tuya/types.js';
 import type { TuyaConfig } from './types.js';
 
+const RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
+
 export default class TuyaPlugin extends BasePlugin<TuyaConfig> implements DiscoveryProvider {
   private tuyaCameras = new Map<string, Camera>();
 
@@ -28,6 +30,10 @@ export default class TuyaPlugin extends BasePlugin<TuyaConfig> implements Discov
   private existingCameras = new Map<string, CameraDevice>();
 
   private connectPromise: Promise<void> | null = null;
+
+  private retryTimer?: NodeJS.Timeout;
+
+  private retryAttempt = 0;
 
   constructor(logger: LoggerService, api: PluginAPI, storage: DeviceStorage<TuyaConfig>) {
     super(logger, api, storage);
@@ -215,6 +221,7 @@ export default class TuyaPlugin extends BasePlugin<TuyaConfig> implements Discov
   }
 
   private stop(): void {
+    clearTimeout(this.retryTimer);
     this.discoveredTuyaDevices.clear();
     this.tuyaCameras.clear();
   }
@@ -232,58 +239,86 @@ export default class TuyaPlugin extends BasePlugin<TuyaConfig> implements Discov
   }
 
   private async connect(): Promise<void> {
+    clearTimeout(this.retryTimer);
+
+    let devices: Device[] | undefined;
     try {
-      const email = this.storage.values.email;
-      const password = this.storage.values.password;
-      const clientId = this.storage.values.clientId;
-      const clientSecret = this.storage.values.clientSecret;
-      const uid = this.storage.values.uid;
-      const region = AVAILABLE_REGIONS.find((r) => r.description === this.storage.values.region);
-
-      if (!region) {
-        this.logger.error('Invalid region selected. Please select a valid region.');
-        return;
+      devices = await this.fetchDevices();
+    } catch (error) {
+      if (error instanceof TuyaApiError) {
+        this.logger.error(`Tuya refused the login: ${error.message}. Check the credentials and region in the plugin settings.`);
+      } else {
+        this.retry(error);
       }
+      return;
+    }
+    this.retryAttempt = 0;
+    if (!devices) return;
 
-      const devices: Device[] = [];
-      const useSmartApi = !!(email && password);
-      const useCloudApi = !!(clientId && clientSecret && uid);
-
-      if (!useSmartApi && !useCloudApi) {
-        this.logger.error('No valid credentials provided. Please provide either Tuya Smart API or Tuya Cloud API credentials.');
-        return;
-      }
-
-      if (useSmartApi) {
-        const smartApi = new TuyaSmartApiClient(region.host, email, password);
-        await smartApi.login();
-
-        const devs = await smartApi.getDeviceList();
-        for (const device of devs) {
-          const deviceExist = devices.some((d) => d.deviceId === device.deviceId);
-          if (!deviceExist) {
-            devices.push(device);
-          }
-        }
-      }
-
-      if (useCloudApi) {
-        const cloudApi = new TuyaCloudApiClient(region.cloudHost, uid, clientId, clientSecret);
-        await cloudApi.login();
-
-        const devs = await cloudApi.getDevices();
-        for (const device of devs) {
-          const deviceExist = devices.some((d) => d.deviceId === device.deviceId);
-          if (!deviceExist) {
-            devices.push(device);
-          }
-        }
-      }
-
+    try {
       await this.updateDiscoveredDevices(devices);
-    } catch (error: any) {
+    } catch (error) {
       this.logger.error('An error occured during connecting:', error);
     }
+  }
+
+  private retry(error: Error): void {
+    const delay = RETRY_DELAYS_MS[Math.min(this.retryAttempt++, RETRY_DELAYS_MS.length - 1)];
+    this.logger.warn(`Tuya is not reachable (${error.message}), next try in ${delay / 1000} s`);
+    this.retryTimer = setTimeout(() => {
+      this.scheduleConnect();
+    }, delay);
+  }
+
+  private async fetchDevices(): Promise<Device[] | undefined> {
+    const email = this.storage.values.email;
+    const password = this.storage.values.password;
+    const clientId = this.storage.values.clientId;
+    const clientSecret = this.storage.values.clientSecret;
+    const uid = this.storage.values.uid;
+    const region = AVAILABLE_REGIONS.find((r) => r.description === this.storage.values.region);
+
+    if (!region) {
+      this.logger.error('Invalid region selected. Please select a valid region.');
+      return;
+    }
+
+    const devices: Device[] = [];
+    const useSmartApi = !!(email && password);
+    const useCloudApi = !!(clientId && clientSecret && uid);
+
+    if (!useSmartApi && !useCloudApi) {
+      this.logger.error('No valid credentials provided. Please provide either Tuya Smart API or Tuya Cloud API credentials.');
+      return;
+    }
+
+    if (useSmartApi) {
+      const smartApi = new TuyaSmartApiClient(region.host, email, password);
+      await smartApi.login();
+
+      const devs = await smartApi.getDeviceList();
+      for (const device of devs) {
+        const deviceExist = devices.some((d) => d.deviceId === device.deviceId);
+        if (!deviceExist) {
+          devices.push(device);
+        }
+      }
+    }
+
+    if (useCloudApi) {
+      const cloudApi = new TuyaCloudApiClient(region.cloudHost, uid, clientId, clientSecret);
+      await cloudApi.login();
+
+      const devs = await cloudApi.getDevices();
+      for (const device of devs) {
+        const deviceExist = devices.some((d) => d.deviceId === device.deviceId);
+        if (!deviceExist) {
+          devices.push(device);
+        }
+      }
+    }
+
+    return devices;
   }
 
   private async onFormSubmit(actionId: string, values: TuyaConfig): Promise<FormSubmitResponse | void> {

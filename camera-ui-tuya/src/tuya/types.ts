@@ -23,3 +23,5 @@ export const CAMERA_CATEGORIES = new Set(['sp', 'dghsxj', 'cdsxj']);
 export interface Device extends SmartDevice {
   type: 'smart' | 'cloud';
 }
+
+export class TuyaApiError extends Error {}

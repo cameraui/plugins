@@ -1,6 +1,6 @@
 import { constants, createHash, publicEncrypt } from 'node:crypto';
 
-import { AVAILABLE_REGIONS, CAMERA_CATEGORIES } from './types.js';
+import { AVAILABLE_REGIONS, CAMERA_CATEGORIES, TuyaApiError } from './types.js';
 
 import type { Device } from './types.js';
 
@@ -206,7 +206,7 @@ export class TuyaSmartApiClient {
     const tokenResp = await this.request<LoginTokenResponse>('POST', tokenUrl, tokenReq);
 
     if (!tokenResp.success) {
-      throw new Error(tokenResp.errorMsg ?? 'Failed to get login token');
+      throw new TuyaApiError(tokenResp.errorMsg ?? 'Failed to get login token');
     }
 
     const encryptedPassword = this.encryptPassword(this.password, tokenResp.result.pbKey);
@@ -224,7 +224,7 @@ export class TuyaSmartApiClient {
     const loginResp = await this.request<PasswordLoginResponse>('POST', loginUrl, loginReq);
 
     if (!loginResp.success) {
-      throw new Error(loginResp.errorMsg ?? 'Login failed');
+      throw new TuyaApiError(loginResp.errorMsg ?? 'Login failed');
     }
 
     this.sid = loginResp.result.sid;
@@ -240,7 +240,7 @@ export class TuyaSmartApiClient {
     const response = await this.request<AppInfoResponse>('POST', url);
 
     if (!response.success) {
-      throw new Error(response.errorMsg ?? 'Failed to get app info');
+      throw new TuyaApiError(response.errorMsg ?? 'Failed to get app info');
     }
 
     return response;
@@ -251,7 +251,7 @@ export class TuyaSmartApiClient {
     const response = await this.request<HomeListResponse>('POST', url);
 
     if (!response.success) {
-      throw new Error(response.errorMsg ?? 'Failed to get home list');
+      throw new TuyaApiError(response.errorMsg ?? 'Failed to get home list');
     }
 
     return response;
@@ -262,7 +262,7 @@ export class TuyaSmartApiClient {
     const response = await this.request<SharedHomeListResponse>('POST', url);
 
     if (!response.success) {
-      throw new Error(response.errorMsg ?? 'Failed to get shared home list');
+      throw new TuyaApiError(response.errorMsg ?? 'Failed to get shared home list');
     }
 
     return response;
@@ -274,7 +274,7 @@ export class TuyaSmartApiClient {
     const response = await this.request<RoomListResponse>('POST', url, data);
 
     if (!response.success) {
-      throw new Error(response.errorMsg ?? 'Failed to get room list');
+      throw new TuyaApiError(response.errorMsg ?? 'Failed to get room list');
     }
 
     return response;
