@@ -1,6 +1,10 @@
 ## [1.2.10]
 
+- Cameras get switches for their power and motion detection, and where the model has them their siren, light and garage door controller
+- Doorbells report rings as rings, they counted as motion before. A doorbell you add from now on is added as a doorbell
+- With Cam Plus, the person, vehicle and pet events of Wyze come as object detections
 - A camera no longer reports motion each time the plugin starts or logs in again
+- Logging in again while connected no longer doubles the requests to Wyze
 
 ## [1.2.9]
 

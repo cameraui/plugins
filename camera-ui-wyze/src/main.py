@@ -23,6 +23,7 @@ from wyzeapy.services.camera_service import CameraService
 from wyzeapy.wyze_auth_lib import Token
 
 from camera import Camera
+from sensor import DOORBELL_MODELS
 from wyze_types import WyzeConfig
 
 
@@ -146,6 +147,7 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
             "name": wyze_camera.nickname,
             "nativeId": mac,
             "isCloud": False,
+            "type": "doorbell" if wyze_camera.product_model in DOORBELL_MODELS else "camera",
             "info": {
                 "manufacturer": "Wyze",
                 "model": wyze_camera.product_model,
@@ -174,7 +176,9 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
     async def onCameraReleased(self, cameraId: str) -> None:
         camera_device = self._existing_cameras.pop(cameraId, None)
         if camera_device and camera_device.nativeId:
-            self._camera_controllers.pop(camera_device.nativeId, None)
+            controller = self._camera_controllers.pop(camera_device.nativeId, None)
+            if controller:
+                await controller.release()
 
             wyze_camera = self._wyze_cameras.get(camera_device.nativeId)
             if wyze_camera:
@@ -210,12 +214,14 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
             self.storage.values["apiKey"],
             token,
         )
+        await self._load_cameras(self._wyze_client)
 
-        self._wyze_client.register_for_token_callback(self._on_token_update)
-
-        self._camera_service = await self._wyze_client.camera_service
+    async def _load_cameras(self, client: Wyzeapy) -> None:
+        client.register_for_token_callback(self._on_token_update)
+        self._camera_service = await client.camera_service
+        # wyzeapy keeps subscribers in a list shared by every service, a new login would poll the old cameras too
+        self._camera_service._subscribers = []
         cameras = await self._camera_service.get_cameras()
-
         await self._update_discovered_cameras(cameras)
 
     async def _on_token_update(self, token: Token) -> None:
@@ -298,12 +304,7 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
 
             self.storage.values = values
             await self.storage.save()
-
-            self._wyze_client.register_for_token_callback(self._on_token_update)
-
-            self._camera_service = await self._wyze_client.camera_service
-            cameras = await self._camera_service.get_cameras()
-            await self._update_discovered_cameras(cameras)
+            await self._load_cameras(self._wyze_client)
 
             return {"toast": {"message": "Logged in successfully!", "type": "success"}}
 

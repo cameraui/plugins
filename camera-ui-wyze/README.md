@@ -1,6 +1,6 @@
 # Wyze
 
-Integrates Wyze cameras into camera.ui, with device discovery, live streaming and motion events.
+Integrates Wyze cameras into camera.ui, with device discovery, live streaming, motion and doorbell events, and the switches, siren and light of a camera.
 
 ## Setup
 
@@ -11,7 +11,9 @@ Two-step verification has to be off for the account, the plugin can't enter a co
 
 ## Cameras
 
-Live view runs directly between camera.ui and the camera in your network, each camera gets an HD and an SD stream. Motion events come from your Wyze account.
+Live view runs directly between camera.ui and the camera in your network, each camera gets an HD and an SD stream. Motion and doorbell events come from your Wyze account, a few seconds after Wyze saw them. With Cam Plus they also say whether it was a person, a vehicle or a pet.
+
+Where the model has them, a camera gets switches for its power and its motion detection, its siren, its light (floodlight, spotlight, lamp socket or the light of the Bulb Cam) and the garage door controller.
 
 - The camera needs a firmware with DTLS. Update it in the Wyze app before adding it.
 - Cameras on Wyze's Gwell platform don't stream yet: Wyze Cam Pan v4, Wyze Cam OG, OG Telephoto and OG (2025).
