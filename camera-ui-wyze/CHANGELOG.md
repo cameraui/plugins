@@ -1,3 +1,7 @@
+## [1.2.10]
+
+- A camera no longer reports motion each time the plugin starts or logs in again
+
 ## [1.2.9]
 
 **Cameras added before 1.2.9 still connect to the address they had when they were added.** Give them a fixed IP address in your router, or remove them and add them again.

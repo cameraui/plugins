@@ -15,7 +15,7 @@ class WyzeMotionSensor(MotionSensor):
         super().__init__("Wyze Motion")
         self._camera_service = camera_service
         self._wyze_camera = wyze_camera
-        self._last_event_ts: int = 0
+        self._last_event_ts = wyze_camera.last_event_ts
         self._loop: asyncio.AbstractEventLoop | None = None
 
     async def on_start(self) -> None:
