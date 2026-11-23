@@ -3,6 +3,7 @@ import {
   BatteryCapability,
   BatteryInfo,
   ChargingState,
+  ColdSensor,
   ContactSensor,
   LeakSensor,
   LightCapability,
@@ -18,12 +19,27 @@ import {
   SirenControl,
   SmokeSensor,
   SwitchControl,
+  TamperSensor,
+  VacuumActivity,
+  VacuumCapability,
+  VacuumCommand,
+  VacuumControl,
+  VacuumProperty,
 } from '@camera.ui/sdk';
-import { ArmingMode, PtzDirection } from '@mega-yfue/eufy-sdk';
+import { ArmingMode, PtzDirection, SuctionLevel, suctionLevelName } from '@mega-yfue/eufy-sdk';
 
 import { batteryLevel, errorMessage, isBatteryPowered } from './utils.js';
 
-import type { LoggerService, ObjectDetectionLabel, PTZDirection, PTZPosition, PTZRelativeMove, SensorOptions, TrackedDetection } from '@camera.ui/sdk';
+import type {
+  LoggerService,
+  ObjectDetectionLabel,
+  PTZDirection,
+  PTZPosition,
+  PTZRelativeMove,
+  SensorOptions,
+  SensorPropertyChoice,
+  TrackedDetection,
+} from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device } from '@mega-yfue/eufy-sdk';
 
 const DETECTION_HOLD_MS = 10_000;
@@ -52,10 +68,29 @@ const ARMING_MODES: Partial<Record<SecuritySystemState, ArmingMode>> = {
   [SecuritySystemState.Disarmed]: ArmingMode.disarmed,
 };
 
+const VACUUM_ACTIVITIES: Record<string, VacuumActivity> = {
+  idle: VacuumActivity.Idle,
+  error: VacuumActivity.Error,
+  docked: VacuumActivity.Docked,
+  cleaning: VacuumActivity.Cleaning,
+  returning: VacuumActivity.Returning,
+  paused: VacuumActivity.Paused,
+};
+
 export interface BindableSensor {
   device: Device | undefined;
   sync(): void;
 }
+
+export interface EufyLight {
+  isOn: boolean | undefined;
+  brightness: number | undefined;
+  on: () => Promise<unknown> | undefined;
+  off: () => Promise<unknown> | undefined;
+  setBrightness: (value: number) => Promise<unknown> | undefined;
+}
+
+export type LightOf = (device: Device | undefined) => EufyLight | undefined;
 
 export class EufyMotionSensor extends MotionSensor {
   private resetTimer?: NodeJS.Timeout;
@@ -159,13 +194,19 @@ export class EufyLightControl extends LightControl implements BindableSensor {
   constructor(
     public device: Device | undefined,
     private readonly logger: LoggerService,
+    private readonly lightOf: LightOf,
+    name = 'Eufy Light',
+    options?: SensorOptions,
   ) {
-    super('Eufy Light');
-    this.capabilities = device?.light?.()?.brightness === undefined ? [] : [LightCapability.Brightness];
+    super(name, options);
+    this.capabilities = lightCapabilities(lightOf(device));
   }
 
   public sync(): void {
-    const light = this.device?.light?.();
+    const light = this.lightOf(this.device);
+    // a light that reports over mqtt learns its brightness with its first report
+    const capabilities = lightCapabilities(light);
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
     if (light?.isOn === true) super.setOn();
     else if (light?.isOn === false) super.setOff();
     if (light?.brightness !== undefined) super.setBrightness(light.brightness);
@@ -173,14 +214,14 @@ export class EufyLightControl extends LightControl implements BindableSensor {
 
   public override async setOn(): Promise<void> {
     await runCommand(this.logger, 'turn on the light', async () => {
-      await required(this.device?.light?.()?.on?.(), this.displayName);
+      await required(this.lightOf(this.device)?.on(), this.displayName);
       await super.setOn();
     });
   }
 
   public override async setOff(): Promise<void> {
     await runCommand(this.logger, 'turn off the light', async () => {
-      await required(this.device?.light?.()?.off?.(), this.displayName);
+      await required(this.lightOf(this.device)?.off(), this.displayName);
       await super.setOff();
     });
   }
@@ -188,7 +229,7 @@ export class EufyLightControl extends LightControl implements BindableSensor {
   public override async setBrightness(value: number): Promise<void> {
     const brightness = Math.max(1, Math.min(100, Math.round(value)));
     await runCommand(this.logger, 'set the light brightness', async () => {
-      await required(this.device?.light?.(), this.displayName).setBrightness(brightness);
+      await required(this.lightOf(this.device)?.setBrightness(brightness), this.displayName);
       await super.setBrightness(brightness);
     });
   }
@@ -466,6 +507,124 @@ export class EufySmokeSensor extends SmokeSensor implements BindableSensor {
   }
 }
 
+export class EufyColdSensor extends ColdSensor implements BindableSensor {
+  constructor(
+    public device: Device | undefined,
+    name: string,
+    options?: SensorOptions,
+  ) {
+    super(name, options);
+  }
+
+  public sync(): void {
+    const detected = this.device?.leak?.()?.lowTemperature;
+    if (detected !== undefined) this.setDetected(detected);
+  }
+
+  protected override onStart(): void {
+    this.sync();
+  }
+}
+
+export class EufyTamperSensor extends TamperSensor implements BindableSensor {
+  constructor(
+    public device: Device | undefined,
+    name: string,
+    options?: SensorOptions,
+  ) {
+    super(name, options);
+  }
+
+  public sync(): void {
+    const detected = this.device?.contact?.()?.tampered;
+    if (detected !== undefined) this.setDetected(detected);
+  }
+
+  protected override onStart(): void {
+    this.sync();
+  }
+}
+
+export class EufyVacuumControl extends VacuumControl implements BindableSensor {
+  constructor(
+    public device: Device | undefined,
+    private readonly logger: LoggerService,
+    name: string,
+    options?: SensorOptions,
+  ) {
+    super(name, options);
+  }
+
+  public sync(): void {
+    this.offerCommands();
+    const activity = VACUUM_ACTIVITIES[this.device?.vacuumClean?.()?.activity ?? ''];
+    if (activity) this.setActivity(activity);
+    const level = this.device?.suction?.()?.level;
+    const fanSpeed = level === undefined ? undefined : suctionLevelName(level);
+    if (fanSpeed) this._writeState({ [VacuumProperty.FanSpeed]: fanSpeed });
+  }
+
+  public override async start(): Promise<void> {
+    await runCommand(this.logger, 'start the vacuum', async () => {
+      const vacuum = required(this.device?.vacuumClean?.(), this.displayName);
+      // a paused job carries on instead of starting over
+      await required(this.activity === VacuumActivity.Paused ? vacuum.resumeCleaning?.() : vacuum.startCleaning?.(), this.displayName);
+      await super.start();
+    });
+  }
+
+  public override async pause(): Promise<void> {
+    await runCommand(this.logger, 'pause the vacuum', async () => {
+      await required(this.device?.vacuumClean?.()?.pauseCleaning?.(), this.displayName);
+      await super.pause();
+    });
+  }
+
+  public override async dock(): Promise<void> {
+    await runCommand(this.logger, 'send the vacuum to its dock', async () => {
+      await required(this.device?.vacuumClean?.()?.returnToDock?.(), this.displayName);
+      await super.dock();
+    });
+  }
+
+  public override async locate(): Promise<void> {
+    await runCommand(this.logger, 'locate the vacuum', async () => {
+      await required(this.device?.locate?.()?.locate?.(), this.displayName);
+      await super.locate();
+    });
+  }
+
+  public override async setFanSpeed(value: string): Promise<void> {
+    await runCommand(this.logger, 'set the suction level', async () => {
+      if (!Object.hasOwn(SuctionLevel, value)) throw new Error(`${value} is not a suction level`);
+      const level = SuctionLevel[value as keyof typeof SuctionLevel];
+      await required(this.device?.suction?.()?.setSuctionLevel?.(level), this.displayName);
+      await super.setFanSpeed(value);
+    });
+  }
+
+  protected override onStart(): void {
+    this.sync();
+  }
+
+  private offerCommands(): void {
+    const vacuum = this.device?.vacuumClean?.();
+    const commands = [
+      vacuum?.startCleaning && VacuumCommand.Start,
+      vacuum?.pauseCleaning && VacuumCommand.Pause,
+      vacuum?.returnToDock && VacuumCommand.Dock,
+      this.device?.locate?.()?.locate && VacuumCommand.Locate,
+    ].filter((command) => command !== undefined);
+    if (commands.length) this.setPropertySpec(VacuumProperty.Command, { values: commands });
+
+    const suction = this.device?.suction?.();
+    const choices = suction?.setSuctionLevel ? suctionChoices(suction.supportedLevels) : [];
+    const capabilities = choices.length ? [VacuumCapability.FanSpeed] : [];
+    if (capabilities.join() !== this.capabilities.join()) this.capabilities = capabilities;
+    this.setPropertySpec(VacuumProperty.FanSpeed, choices.length ? { choices } : undefined);
+  }
+}
+
 export class EufyPtzControl extends PTZControl implements BindableSensor {
   private readonly presetIds = new Map<string, number>();
   private presetsRequested = false;
@@ -556,6 +715,41 @@ async function runCommand(logger: LoggerService, action: string, fn: () => Promi
 function required<T>(value: T | false | undefined, name: string): T {
   if (value === undefined || value === false) throw new Error(`${name} is not connected to Eufy or does not support this`);
   return value;
+}
+
+export function cameraLight(device: Device | undefined): EufyLight | undefined {
+  const light = device?.light?.();
+  if (!light) return undefined;
+  return {
+    isOn: light.isOn,
+    brightness: light.brightness,
+    on: () => light.on?.(),
+    off: () => light.off?.(),
+    setBrightness: (value) => light.setBrightness?.(value),
+  };
+}
+
+export function smartLight(device: Device | undefined): EufyLight | undefined {
+  const light = device?.smartLight?.();
+  if (!light) return undefined;
+  return {
+    isOn: light.power,
+    brightness: light.brightness,
+    on: () => light.on?.(),
+    off: () => light.off?.(),
+    setBrightness: (value) => light.setBrightness?.(value),
+  };
+}
+
+function lightCapabilities(light: EufyLight | undefined): LightCapability[] {
+  return light?.brightness === undefined ? [] : [LightCapability.Brightness];
+}
+
+function suctionChoices(levels: readonly number[] | undefined): SensorPropertyChoice[] {
+  return (levels ?? []).flatMap((level) => {
+    const name = suctionLevelName(level);
+    return name ? [{ value: name, label: name }] : [];
+  });
 }
 
 function batteryCapabilities(device: Device | undefined): BatteryCapability[] {

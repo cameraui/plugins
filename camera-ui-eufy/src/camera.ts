@@ -2,6 +2,7 @@ import { DoorbellTrigger } from '@camera.ui/sdk';
 import { Relay, RtspServerSink } from '@seydx/rtsp';
 
 import {
+  cameraLight,
   EufyAudioSensor,
   EufyBatteryInfo,
   EufyCameraSwitch,
@@ -279,7 +280,7 @@ export class EufyCamera {
     }
 
     if (!this.lightControl && device.light?.()?.on) {
-      this.lightControl = await this.addBindable(new EufyLightControl(device, this.logger));
+      this.lightControl = await this.addBindable(new EufyLightControl(device, this.logger, cameraLight));
     }
 
     if (!this.sirenControl && device.siren?.()?.trigger) {

@@ -3,6 +3,13 @@
 **Needs camera.ui 2.5.2.**
 
 - **Sensors of a Eufy device stay together.** A device with several sensors, a HomeBase with guard mode and siren for example, shows as one device in camera.ui, named like in the Eufy app, an entry or motion sensor with its battery. Sensors you adopted before join their device on the first start after the update.
+- **Eufy robot vacuums can be adopted on the Sensors page**, newer models such as the Clean X10 Pro Omni. camera.ui starts, pauses and docks them, lets them beep to be found and sets the suction level.
+- **Eufy smart lights can be adopted on the Sensors page**, such as the Permanent Outdoor Lights E22, and switched and dimmed there.
+- **The freeze alarm of the Water and Freeze Sensor comes to camera.ui**, as a sensor of its own next to the leak.
+- **An entry sensor shows when it is taken off its mount**, as a tamper sensor next to the contact.
+- **The live view of a Floodlight Cam T8420 keeps running.** It stopped after about a minute before.
+- **The Smart Lock Touch (T8510) with a Wi-Fi Bridge locks and unlocks.** It did not react to any command from camera.ui before.
+- **A camera behind a HomeBase 3 switches from RTSP to P2P right away.** It waited half a minute and logged that the RTSP stream could not be withdrawn.
 - **Every eufyCam S3 Pro behind a HomeBase can be turned on and off.** Some of them showed no switch in camera.ui.
 - **The Floodlight Cam T8420 behind a HomeBase can be turned on and off.** camera.ui showed no switch for it before.
 - **The live view starts without a picture less often.** On some cameras it now and then stayed without a picture until the plugin connected again.

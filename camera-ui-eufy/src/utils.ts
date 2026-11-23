@@ -265,8 +265,8 @@ export function errorMessage(error: unknown): string {
 }
 
 export function batteryLevel(device: Device | undefined): number | undefined {
-  // a lock owns the level, the battery capability withholds it there
-  return device?.battery?.()?.level ?? device?.lock?.()?.battery;
+  // locks and vacuums report the level on their own capability
+  return device?.battery?.()?.level ?? device?.lock?.()?.battery ?? device?.vacuumClean?.()?.battery;
 }
 
 export function isBatteryPowered(device: Device): boolean {

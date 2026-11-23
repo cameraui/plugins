@@ -3,13 +3,18 @@ import { SensorType } from '@camera.ui/sdk';
 import { isCameraRecord } from './account.js';
 import {
   EufyBatteryInfo,
+  EufyColdSensor,
   EufyContactSensor,
   EufyLeakSensor,
+  EufyLightControl,
   EufyLockControl,
   EufyMotionSensor,
   EufySecuritySystem,
   EufySirenControl,
   EufySmokeSensor,
+  EufyTamperSensor,
+  EufyVacuumControl,
+  smartLight,
 } from './sensors.js';
 import { batteryLevel } from './utils.js';
 
@@ -24,14 +29,29 @@ const KINDS = {
   siren: { type: SensorType.Siren, label: 'Siren' },
   leak: { type: SensorType.Leak, label: 'Leak' },
   smoke: { type: SensorType.Smoke, label: 'Smoke' },
+  cold: { type: SensorType.Cold, label: 'Freeze' },
+  tamper: { type: SensorType.Tamper, label: 'Tamper' },
+  vacuum: { type: SensorType.Vacuum, label: 'Vacuum' },
+  light: { type: SensorType.Light, label: 'Light' },
   battery: { type: SensorType.Battery, label: 'Battery' },
 } as const;
 
 type StandaloneKind = keyof typeof KINDS;
 
-const PRIMARY_KINDS: StandaloneKind[] = ['lock', 'securitySystem', 'contact', 'motion', 'smoke', 'leak', 'siren'];
+const PRIMARY_KINDS: StandaloneKind[] = ['lock', 'securitySystem', 'vacuum', 'light', 'contact', 'motion', 'smoke', 'leak', 'siren'];
 
-type BindableStandalone = EufyContactSensor | EufyLockControl | EufySecuritySystem | EufySirenControl | EufyLeakSensor | EufySmokeSensor | EufyBatteryInfo;
+type BindableStandalone =
+  | EufyContactSensor
+  | EufyLockControl
+  | EufySecuritySystem
+  | EufySirenControl
+  | EufyLeakSensor
+  | EufySmokeSensor
+  | EufyColdSensor
+  | EufyTamperSensor
+  | EufyVacuumControl
+  | EufyLightControl
+  | EufyBatteryInfo;
 
 export type StandaloneSensorInstance = EufyMotionSensor | BindableStandalone;
 
@@ -134,6 +154,11 @@ function standaloneKinds(record: EufyDevice, device: Device): StandaloneKind[] {
   if (device.siren?.()?.trigger) kinds.push('siren');
   if (device.leak?.()?.leakDetected !== undefined) kinds.push('leak');
   if (device.smoke?.()?.smokeDetected !== undefined) kinds.push('smoke');
+  if (device.leak?.()?.lowTemperature !== undefined) kinds.push('cold');
+  if (device.contact?.()?.tampered !== undefined) kinds.push('tamper');
+  // older robovacs run on the tuya cloud, the sdk reads them but sends them no command
+  if (device.vacuumClean?.()?.startCleaning) kinds.push('vacuum');
+  if (device.smartLight?.()?.on) kinds.push('light');
   if (kinds.length && batteryLevel(device) !== undefined) kinds.push('battery');
   return kinds;
 }
@@ -154,6 +179,14 @@ function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions,
       return new EufyLeakSensor(undefined, name, options);
     case 'smoke':
       return new EufySmokeSensor(undefined, name, options);
+    case 'cold':
+      return new EufyColdSensor(undefined, name, options);
+    case 'tamper':
+      return new EufyTamperSensor(undefined, name, options);
+    case 'vacuum':
+      return new EufyVacuumControl(undefined, logger, name, options);
+    case 'light':
+      return new EufyLightControl(undefined, logger, smartLight, name, options);
     case 'battery':
       return new EufyBatteryInfo(undefined, name, options);
   }
