@@ -1,5 +1,9 @@
 ## [1.3.12]
 
+**Needs camera.ui 2.5.2.**
+
+- **Ring the Reolink chime from camera.ui.** Each chime paired with a doorbell shows up as a sensor of the doorbell camera. Pick a tone and a volume, and ring it from the camera's Overview or from an automation. See [Controls & states](https://docs.cameraui.com/sensors/controls).
+- **Cameras that report tampering get a tamper sensor.** It shows in the camera's Overview and works in automations. See [Controls & states](https://docs.cameraui.com/sensors/controls).
 - Update camera.ui SDK
 
 ## [1.3.11]

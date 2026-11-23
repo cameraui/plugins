@@ -80,6 +80,7 @@ type cameraSettings struct {
 	PTZTilt            bool
 	PTZZoom            bool
 	HasDoorbell        bool
+	HasTamper          bool
 	HasAI              bool
 	MainsPowered       bool
 	LiveCatchUpSeconds int
@@ -578,12 +579,13 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 		PTZTilt:       probe.caps.Tilt,
 		PTZZoom:       probe.caps.Zoom,
 		HasDoorbell:   probe.caps.Doorbell,
+		HasTamper:     probe.caps.Tamper,
 		HasAI:         len(probe.caps.AITypes) > 0,
 
 		LiveCatchUpSeconds: defaultLiveCatchUpSeconds,
 	}
-	p.Logger.Log(fmt.Sprintf("Detected capabilities for %s: streams=%v battery=%t siren=%t spotlight=%t talk=%t ptz=%t doorbell=%t ai=%v",
-		camera.Name, probe.streams, probe.caps.Battery, probe.caps.Siren, probe.caps.Floodlight, probe.caps.Talk, probe.caps.PTZ, probe.caps.Doorbell, probe.caps.AITypes))
+	p.Logger.Log(fmt.Sprintf("Detected capabilities for %s: streams=%v battery=%t siren=%t spotlight=%t talk=%t ptz=%t doorbell=%t chime=%t tamper=%t ai=%v",
+		camera.Name, probe.streams, probe.caps.Battery, probe.caps.Siren, probe.caps.Floodlight, probe.caps.Talk, probe.caps.PTZ, probe.caps.Doorbell, probe.caps.Chime, probe.caps.Tamper, probe.caps.AITypes))
 
 	p.mu.Lock()
 	p.pendingSettings[camera.ID] = camSettings

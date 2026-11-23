@@ -29,7 +29,7 @@ type reolinkCamera struct {
 	bridge       *bridge.Bridge
 	mainsPowered atomic.Bool
 	hasTalk      atomic.Bool
-	talkOnce     sync.Once
+	capsOnce     sync.Once
 
 	activeMu  sync.Mutex
 	camMu     sync.RWMutex
@@ -48,6 +48,13 @@ type reolinkCamera struct {
 
 	audioOnce   sync.Once
 	audioSensor *sdk.AudioSensor
+
+	tamperOnce   sync.Once
+	tamperSensor atomic.Pointer[sdk.TamperSensor]
+
+	chimeMu      sync.Mutex
+	chimes       map[int]*reolinkChime
+	chimeStoreMu sync.Mutex
 
 	hintMu          sync.Mutex
 	connMu          sync.Mutex
@@ -263,6 +270,17 @@ func (c *reolinkCamera) setupSensors() error {
 		c.doorbellOnce.Do(func() {})
 	}
 
+	if c.settings.HasTamper {
+		if err := c.addTamperSensor(); err != nil {
+			return err
+		}
+	}
+	for _, stored := range c.loadChimes() {
+		if err := c.addChime(stored); err != nil {
+			return err
+		}
+	}
+
 	if c.settings.BatteryCamera {
 		c.batterySensor = sdk.NewBatteryInfo("Reolink Battery")
 		c.batterySensor.SetCapabilities([]string{sdk.BatteryCapabilityLowBattery, sdk.BatteryCapabilityCharging})
@@ -310,6 +328,12 @@ func (c *reolinkCamera) subscribeEvents(bridgeCam *bridge.Camera) {
 		})
 		if c.doorbellSensor != nil {
 			c.doorbellSensor.Trigger()
+		}
+	})
+
+	bridgeCam.OnTamper(func(tampered bool) {
+		if sensor := c.tamperSensor.Load(); sensor != nil {
+			sensor.SetDetected(tampered)
 		}
 	})
 
@@ -407,7 +431,7 @@ func (c *reolinkCamera) handleConnection(connected bool) {
 			go func() { _ = c.dev.Connect() }()
 		}
 		// the stored flag can still be the schema default, the camera's own answer wins
-		c.talkOnce.Do(func() { go c.refreshTalk() })
+		c.capsOnce.Do(func() { go c.refreshCapabilities() })
 		if c.ptz != nil && c.sleepsBetweenEvents() {
 			go c.ptz.refreshPresets()
 		}
@@ -439,7 +463,7 @@ func (c *reolinkCamera) sleepsBetweenEvents() bool {
 	return c.settings.BatteryCamera && !c.mainsPowered.Load()
 }
 
-func (c *reolinkCamera) refreshTalk() {
+func (c *reolinkCamera) refreshCapabilities() {
 	cam, err := c.cam()
 	if err != nil {
 		return
@@ -448,16 +472,50 @@ func (c *reolinkCamera) refreshTalk() {
 	defer cancel()
 	caps, err := cam.Capabilities(ctx)
 	if err != nil {
-		c.logger.Warn("Failed to read whether the camera has a speaker:", err)
+		c.logger.Warn("Failed to read the camera's capabilities:", err)
 		return
 	}
-	if c.hasTalk.Swap(caps.Talk) == caps.Talk {
+	c.refreshTalk(caps.Talk)
+	if caps.Tamper {
+		c.enableTamper()
+	}
+	if caps.Chime {
+		c.refreshChimes(ctx, cam)
+	}
+}
+
+func (c *reolinkCamera) addTamperSensor() error {
+	var err error
+	c.tamperOnce.Do(func() {
+		sensor := sdk.NewTamperSensor("Reolink Tamper")
+		if err = c.dev.AddSensor(sensor); err == nil {
+			c.tamperSensor.Store(sensor)
+		}
+	})
+	return err
+}
+
+func (c *reolinkCamera) enableTamper() {
+	if c.settings.HasTamper {
 		return
 	}
-	if err := c.dev.Storage().SetValue(storageKeyHasTalk, caps.Talk); err != nil {
+	if err := c.addTamperSensor(); err != nil {
+		c.logger.Error("Failed to add tamper sensor:", err)
+		return
+	}
+	if err := c.dev.Storage().SetValue(storageKeyHasTamper, true); err != nil {
+		c.logger.Warn("Failed to persist tamper support:", err)
+	}
+}
+
+func (c *reolinkCamera) refreshTalk(talk bool) {
+	if c.hasTalk.Swap(talk) == talk {
+		return
+	}
+	if err := c.dev.Storage().SetValue(storageKeyHasTalk, talk); err != nil {
 		c.logger.Warn("Failed to persist two-way audio support:", err)
 	}
-	if caps.Talk {
+	if talk {
 		c.logger.Log("Camera has a speaker, two-way audio is available from the next stream start")
 	} else {
 		c.logger.Log("Camera has no speaker, two-way audio is off from the next stream start")
@@ -591,6 +649,8 @@ const (
 	storageKeyPTZTilt       = "ptzTilt"
 	storageKeyPTZZoom       = "ptzZoom"
 	storageKeyHasDoorbell   = "hasDoorbell"
+	storageKeyHasTamper     = "hasTamper"
+	storageKeyChimes        = "chimes"
 	storageKeyHasAI         = "hasAI"
 	storageKeyChannel       = "channel"
 	storageKeyAudioHints    = "audioHints"
@@ -739,6 +799,13 @@ func ensureStorageSchemas(storage *sdk.DeviceStorage) {
 		},
 		{
 			Type:   sdk.JsonSchemaTypeBoolean,
+			Key:    storageKeyHasTamper,
+			Title:  "Tamper Detection",
+			Hidden: true,
+			Store:  &storeTrue,
+		},
+		{
+			Type:   sdk.JsonSchemaTypeBoolean,
 			Key:    storageKeyHasAI,
 			Title:  "AI Detection",
 			Hidden: true,
@@ -773,6 +840,7 @@ func persistSettings(storage *sdk.DeviceStorage, settings cameraSettings) error 
 		storageKeyPTZTilt:       settings.PTZTilt,
 		storageKeyPTZZoom:       settings.PTZZoom,
 		storageKeyHasDoorbell:   settings.HasDoorbell,
+		storageKeyHasTamper:     settings.HasTamper,
 		storageKeyHasAI:         settings.HasAI,
 		storageKeyChannel:       settings.Channel,
 		storageKeyLiveCatchUp:   settings.LiveCatchUpSeconds,
@@ -802,6 +870,7 @@ func loadSettings(storage *sdk.DeviceStorage) cameraSettings {
 		PTZTilt:       boolValue(storage, storageKeyPTZTilt),
 		PTZZoom:       boolValue(storage, storageKeyPTZZoom),
 		HasDoorbell:   boolValue(storage, storageKeyHasDoorbell),
+		HasTamper:     boolValue(storage, storageKeyHasTamper),
 		HasAI:         boolValue(storage, storageKeyHasAI),
 		MainsPowered:  boolValue(storage, storageKeyMainsPowered),
 	}
