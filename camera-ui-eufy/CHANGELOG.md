@@ -10,6 +10,8 @@
 - **The live view of a Floodlight Cam T8420 keeps running.** It stopped after about a minute before.
 - **The Smart Lock Touch (T8510) with a Wi-Fi Bridge locks and unlocks.** It did not react to any command from camera.ui before.
 - **A camera behind a HomeBase 3 switches from RTSP to P2P right away.** It waited half a minute and logged that the RTSP stream could not be withdrawn.
+- **The guard mode of a Solo OutdoorCam C22 (T8442) can be switched.** The camera kept its old mode before.
+- **The Indoor Cam S350 behind a HomeBase 3 no longer shows a battery.** It showed a battery at 100 % that never changed, and its snapshot was renewed less often than on other wired cameras.
 - **Every eufyCam S3 Pro behind a HomeBase can be turned on and off.** Some of them showed no switch in camera.ui.
 - **The Floodlight Cam T8420 behind a HomeBase can be turned on and off.** camera.ui showed no switch for it before.
 - **The live view starts without a picture less often.** On some cameras it now and then stayed without a picture until the plugin connected again.
