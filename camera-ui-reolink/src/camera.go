@@ -479,8 +479,8 @@ func (c *reolinkCamera) refreshCapabilities() {
 	if caps.Tamper {
 		c.enableTamper()
 	}
-	if caps.Chime {
-		c.refreshChimes(ctx, cam)
+	if caps.Chime && !c.refreshChimes(ctx, cam) && !c.sleepsBetweenEvents() {
+		time.AfterFunc(chimeRetryDelay, c.retryChimes)
 	}
 }
 

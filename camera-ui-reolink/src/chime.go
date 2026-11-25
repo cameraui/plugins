@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	sdk "github.com/cameraui/sdk/go"
 
@@ -14,6 +15,8 @@ import (
 
 // reolink chimes know volume levels 0 to 4
 const chimeVolumeStep = 25
+
+const chimeRetryDelay = 2 * time.Minute
 
 // the index is the tone id at the chime
 var chimeTones = []sdk.SensorPropertyChoice{
@@ -126,11 +129,25 @@ func (c *reolinkCamera) chime(id int) *reolinkChime {
 	return c.chimes[id]
 }
 
-func (c *reolinkCamera) refreshChimes(ctx context.Context, cam *bridge.Camera) {
+func (c *reolinkCamera) retryChimes() {
+	cam, err := c.cam()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), capabilitiesTimeout)
+	defer cancel()
+	c.refreshChimes(ctx, cam)
+}
+
+func (c *reolinkCamera) refreshChimes(ctx context.Context, cam *bridge.Camera) bool {
 	chimes, err := cam.Chimes(ctx)
 	if err != nil {
 		c.logger.Warn("Failed to list the doorbell's chimes:", err)
-		return
+		return false
+	}
+	// an NVR can answer with no chimes right after login, that must not drop the stored ones
+	if len(chimes) == 0 {
+		return false
 	}
 	tones, err := cam.ChimeVisitorTones(ctx)
 	if err != nil {
@@ -163,6 +180,7 @@ func (c *reolinkCamera) refreshChimes(ctx context.Context, cam *bridge.Camera) {
 		}
 		c.chime(stored.ID).refreshVolume(ctx, cam)
 	}
+	return true
 }
 
 func (c *reolinkCamera) loadChimes() []storedChime {
