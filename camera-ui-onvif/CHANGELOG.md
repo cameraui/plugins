@@ -3,6 +3,7 @@
 - Cameras that camera.ui itself shares over ONVIF no longer show up among the discovered cameras
 - Cameras that answer ONVIF only after a login can be added. Before, adding them failed with `HTTP error! status: 400`
 - When a camera refuses a request, the log shows the reason the camera gave
+- A PTZ move or preset the camera refuses no longer counts as done, an automation stops at that step
 
 ## [1.2.10]
 

@@ -126,9 +126,9 @@ export class OnvifPTZSensor extends PTZControl {
 
       await super.setPosition(target);
     } catch (error) {
-      if (!this.ignoreError(error)) {
-        this.cameraDevice.logger.error('PTZ absoluteMove failed:', error);
-      }
+      if (this.ignoreError(error)) return;
+      this.cameraDevice.logger.error('PTZ absoluteMove failed:', error);
+      throw error;
     }
   }
 
@@ -158,17 +158,14 @@ export class OnvifPTZSensor extends PTZControl {
     } catch (error) {
       this.fastPathUntilTs = 0;
       this.setMoving(false);
-      if (!this.ignoreError(error)) {
-        this.cameraDevice.logger.error(`PTZ ${isStop ? 'stop' : 'continuousMove'} failed:`, error);
-      }
+      if (this.ignoreError(error)) return;
+      this.cameraDevice.logger.error(`PTZ ${isStop ? 'stop' : 'continuousMove'} failed:`, error);
+      throw error;
     }
   }
 
   override async setRelativeMove(move: PTZRelativeMove): Promise<void> {
-    if (!this.supportsFovRelativeMove) {
-      this.cameraDevice.logger.warn('PTZ relativeMove requested but camera has no FOV translation space');
-      return;
-    }
+    if (!this.supportsFovRelativeMove) throw new Error('The camera does not support relative moves');
 
     const x = clamp((move.panDelta ?? 0) * 2);
     const y = clamp((move.tiltDelta ?? 0) * 2);
@@ -191,9 +188,9 @@ export class OnvifPTZSensor extends PTZControl {
     } catch (error) {
       this.fastPathUntilTs = 0;
       this.setMoving(false);
-      if (!this.ignoreError(error)) {
-        this.cameraDevice.logger.error('PTZ relativeMove failed:', error);
-      }
+      if (this.ignoreError(error)) return;
+      this.cameraDevice.logger.error('PTZ relativeMove failed:', error);
+      throw error;
     }
   }
 
@@ -211,9 +208,9 @@ export class OnvifPTZSensor extends PTZControl {
 
       await super.setTargetPreset(preset);
     } catch (error) {
-      if (!this.ignoreError(error)) {
-        this.cameraDevice.logger.error('PTZ gotoPreset failed:', error);
-      }
+      if (this.ignoreError(error)) return;
+      this.cameraDevice.logger.error('PTZ gotoPreset failed:', error);
+      throw error;
     }
   }
 
@@ -228,9 +225,9 @@ export class OnvifPTZSensor extends PTZControl {
         await this.setPosition({ pan: 0, tilt: 0, zoom: 0 });
       }
     } catch (error) {
-      if (!this.ignoreError(error)) {
-        this.cameraDevice.logger.error('PTZ goHome failed:', error);
-      }
+      if (this.ignoreError(error)) return;
+      this.cameraDevice.logger.error('PTZ goHome failed:', error);
+      throw error;
     }
   }
 
