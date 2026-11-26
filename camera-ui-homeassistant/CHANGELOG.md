@@ -7,13 +7,14 @@
 - **Alarm panels keep their modes.** An alarm panel offers in camera.ui, HomeKit and automations only the arm modes it has in Home Assistant.
 - **People come in as presence.** A person from Home Assistant shows whether they are home, and the zone while they are away.
 - **Lights bring their brightness and colors, outlets come in as outlets.** A light can be dimmed and set to the white tones and colors it has in Home Assistant. A switch with the device class Outlet comes in as an outlet when you adopt it, switches adopted before stay switches.
-- **Covers and thermostats come in.** Blinds, shutters, awnings, curtains, doors and windows open, close and stop from camera.ui, and move to a position or tilt when Home Assistant offers it. Climate entities come in as thermostats with their modes, target temperature or range, target humidity, presets and fan modes.
+- **Covers and thermostats come in.** Blinds, shutters, awnings, curtains, doors and windows open and close from camera.ui, and stop, move to a position or tilt when Home Assistant offers it. Climate entities come in as thermostats with their modes, target temperature or range, target humidity, presets and fan modes.
 - **Fans, valves, scenes and scripts come in.** A fan keeps its speeds, direction, oscillation and presets. Water and gas valves open and close, and move to a position when Home Assistant offers it. Scenes and scripts come in as scenes, running one in camera.ui runs it in Home Assistant.
 - **Humidifiers come in.** Humidifiers and dehumidifiers turn on and off from camera.ui and keep their target humidity and modes. They show the humidity they measure and whether they are working, when Home Assistant reports it.
 - **Air purifiers and water heaters come in.** A fan whose device reports its filter comes in as an air purifier, with its speed, presets, auto mode, filter and child lock. Purifiers you adopted as fans before stay fans. Water heaters keep their modes, target temperature and away mode, and turn on and off where Home Assistant offers it. A mode camera.ui has no name for shows as On.
 - **Robot vacuums and lawn mowers come in.** They show what they are doing and take the commands they have in Home Assistant: a vacuum starts, pauses, stops, returns to its dock, beeps to be found and cleans a spot, a mower starts, pauses and returns to its dock. A vacuum keeps its fan speeds.
 - **TVs, speakers and other media players come in.** They show whether they are on and what they play, and take the commands they have in Home Assistant: play, pause, stop, next and previous. Power, volume, mute and the input source work when Home Assistant offers them.
 - **Locks show when they are jammed, locking or unlocking.** Before, a jammed lock showed an unknown state, and a lock on its way showed as already there.
+- **A command Home Assistant refuses no longer counts as done.** camera.ui shows the old state again, and an automation stops at that step.
 - **Temperatures from a Home Assistant set to Fahrenheit are right.** 72 °F showed as 72 °C.
 
 ## [1.1.1]

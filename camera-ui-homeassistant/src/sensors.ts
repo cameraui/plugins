@@ -31,8 +31,6 @@ export class ImportedStateSensor extends Sensor<Record<string, unknown>> {
   writeStateValue(value: boolean | number): void {
     this._writeState({ [this.stateProperty]: value });
   }
-
-  updateValue(): void {}
 }
 
 export type ImportedSensor =

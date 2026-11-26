@@ -1,7 +1,7 @@
 import { DoorbellTrigger } from '@camera.ui/sdk';
 
 import { HaAudioSensor, HaBatteryInfo, HaMotionSensor, HaObjectSensor } from './cameraSensors.js';
-import { applyControlState, commandToService, createControl } from './controls.js';
+import { applyControlState, createControl, sendCommand } from './controls.js';
 import { hassStreamSource } from './ha.js';
 import { cameraEntity, deviceBusEvents, entityLens, isCloudPlatform, snapshotFromStream, streamVariant } from './integrations/index.js';
 import { entityDisplayName } from './mapping.js';
@@ -255,16 +255,12 @@ export class HaCamera {
     else signal(this.audio, key, detection.sound, on);
   }
 
-  private async command(kind: ControlEntityKind, property: string, value: unknown): Promise<void> {
-    const entityId = this.controls.get(kind)?.entityId;
+  private async command(kind: ControlEntityKind, property: string, value: unknown): Promise<boolean> {
     const client = this.host.client();
-    const call = entityId ? commandToService(kind, entityId, property, value) : undefined;
-    if (!call || !client) return;
-    try {
-      await client.callService(call.domain, call.service, call.data ?? {});
-    } catch (error) {
-      this.logger.error(`Command for ${entityId} failed:`, error);
-    }
+    if (!client) throw new Error('Home Assistant is not connected');
+    const entityId = this.controls.get(kind)?.entityId;
+    if (!entityId) throw new Error('No Home Assistant entity for this sensor');
+    return await sendCommand(client, this.logger, kind, entityId, property, value);
   }
 
   private async setOnline(online: boolean): Promise<void> {

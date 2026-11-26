@@ -1,7 +1,7 @@
 import { API_EVENT, BasePlugin, SensorType } from '@camera.ui/sdk';
 
 import { cameraConfig, cameraGroups, discoveredCamera, groupNativeId, HaCamera } from './cameras.js';
-import { commandToService, HaAirPurifierControl, HaThermostatControl, HaWaterHeaterControl } from './controls.js';
+import { HaAirPurifierControl, HaThermostatControl, HaWaterHeaterControl, sendCommand } from './controls.js';
 import {
   anchorEntity,
   DEVICE_SENSOR_KINDS,
@@ -332,15 +332,10 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
 
   private commandFor(nativeId: string, kind: ControlKind): CommandFn {
     return async (property, value, target) => {
+      if (!this.client) throw new Error('Home Assistant is not connected');
       const entityId = target ?? this.bound.get(nativeId)?.entityId;
-      if (!entityId || !this.client) return;
-      const call = commandToService(kind, entityId, property, value);
-      if (!call) return;
-      try {
-        await this.client.callService(call.domain, call.service, call.data ?? {});
-      } catch (error) {
-        this.logger.error(`Command for ${entityId} failed:`, error);
-      }
+      if (!entityId) throw new Error('No Home Assistant entity for this sensor');
+      return await sendCommand(this.client, this.logger, kind, entityId, property, value);
     };
   }
 

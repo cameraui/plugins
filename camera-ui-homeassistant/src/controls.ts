@@ -43,10 +43,10 @@ import {
   SecuritySystem,
   SecuritySystemProperty,
   SecuritySystemState,
+  sensorMeta,
+  SensorType,
   SirenControl,
   SirenProperty,
-  SensorType,
-  sensorMeta,
   SwitchControl,
   SwitchProperty,
   ThermostatAction,
@@ -74,8 +74,9 @@ import { filterMinutes } from './deviceSensors.js';
 import { entityUnit, fromStoredUnit, inStoredUnit } from './mapping.js';
 import { importOptions } from './types.js';
 
-import type { LightColor, PropertySpecOverride } from '@camera.ui/sdk';
+import type { LightColor, LoggerService, PropertySpecOverride } from '@camera.ui/sdk';
 import type { PurifierPart } from './deviceSensors.js';
+import type { HaClient } from './ha.js';
 import type { HaState, HaStateAttributes } from './types.js';
 
 export type ControlKind =
@@ -98,7 +99,7 @@ export type ControlKind =
   | 'light'
   | 'siren';
 
-export type CommandFn = (property: string, value: unknown, entityId?: string) => Promise<void>;
+export type CommandFn = (property: string, value: unknown, entityId?: string) => Promise<boolean>;
 
 const ARM_FEATURES: [number, SecuritySystemState][] = [
   [1, SecuritySystemState.StayArm],
@@ -261,9 +262,8 @@ export class HaLockControl extends LockControl {
     this._writeState(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
-    await this.command(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    await commandTarget(this, this.command, property, value);
   }
 }
 
@@ -280,9 +280,8 @@ export class HaGarageControl extends GarageControl {
     this._writeState(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
-    await this.command(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    await commandTarget(this, this.command, property, value);
   }
 }
 
@@ -306,10 +305,9 @@ export class HaCoverControl extends CoverControl {
     if (kind && kind !== this.getValue(CoverProperty.Kind)) this.setKind(kind);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    // stop is a command, the cover reports where it halted
-    if (property !== COVER_STOP) this._writeState({ [property]: value });
-    await this.command(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    if (property === COVER_STOP) await this.command(property, value);
+    else await commandTarget(this, this.command, property, value);
   }
 }
 
@@ -344,8 +342,7 @@ export class HaThermostatControl extends ThermostatControl {
     this.writeStates(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, this.commandValue(property, value));
   }
 
@@ -402,8 +399,7 @@ export class HaFanControl extends FanControl {
     this.setPropertySpec(FanProperty.Preset, choices(presets));
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -428,9 +424,8 @@ export class HaValveControl extends ValveControl {
     if (kind && kind !== this.getValue(ValveProperty.Kind)) this.setKind(kind);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
-    await this.command(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    await commandTarget(this, this.command, property, value);
   }
 }
 
@@ -456,9 +451,9 @@ export class HaSceneControl extends SceneControl {
     if (ran) this.activate();
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    await super.updateValue(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
+    await super._applyValue(property, value);
   }
 }
 
@@ -489,8 +484,7 @@ export class HaHumidifierControl extends HumidifierControl {
     if (kind && kind !== this.getValue(HumidifierProperty.Kind)) this.setKind(kind);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -559,8 +553,7 @@ export class HaAirPurifierControl extends AirPurifierControl {
     this.showFilter();
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     if (property === PURIFIER_AUTO) {
       await (value ? this.command(PURIFIER_PRESET, this.autoPreset) : this.leaveAuto());
       return;
@@ -570,7 +563,10 @@ export class HaAirPurifierControl extends AirPurifierControl {
 
   private async leaveAuto(): Promise<void> {
     // auto is a preset in Home Assistant, a speed or another preset leaves it
-    if (this.hasCapability(AirPurifierCapability.Speed)) return await this.command(PURIFIER_SPEED, this.haSpeed ?? 50);
+    if (this.hasCapability(AirPurifierCapability.Speed)) {
+      await this.command(PURIFIER_SPEED, this.haSpeed ?? 50);
+      return;
+    }
     const other = this.presets.find((preset) => preset !== this.autoPreset);
     if (other) await this.command(PURIFIER_PRESET, other);
   }
@@ -646,10 +642,8 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
     this.writeStates(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    const before = this.mode;
-    this._writeState({ [property]: value });
-    if (property === WATER_HEATER_MODE) return await this.switchMode(value as WaterHeaterMode, before);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    if (property === WATER_HEATER_MODE) return await this.switchMode(value as WaterHeaterMode, this.mode);
     await this.command(property, property === WATER_HEATER_TARGET ? this.temperatures.inHaUnit(Number(value)) : value);
   }
 
@@ -657,7 +651,10 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
     const operation = this.operationOf(mode);
     // without an off operation the heater turns off and on as a whole
     if (this.onOff && !this.operations.includes(WaterHeaterMode.Off)) {
-      if (mode === WaterHeaterMode.Off) return await this.command(WATER_HEATER_POWER, false);
+      if (mode === WaterHeaterMode.Off) {
+        await this.command(WATER_HEATER_POWER, false);
+        return;
+      }
       if (before === WaterHeaterMode.Off) await this.command(WATER_HEATER_POWER, true);
     }
     if (operation) await this.command(WATER_HEATER_MODE, operation);
@@ -912,9 +909,8 @@ export class HaSecuritySystem extends SecuritySystem {
     this.setPropertySpec(SecuritySystemProperty.TargetState, { values: [...armable, SecuritySystemState.Disarmed] });
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
-    await this.command(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
+    await commandTarget(this, this.command, property, value);
   }
 }
 
@@ -931,8 +927,7 @@ export class HaSwitchControl extends SwitchControl {
     this._writeState(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -950,8 +945,7 @@ export class HaOutletControl extends OutletControl {
     this._writeState(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -985,9 +979,7 @@ export class HaLightControl extends LightControl {
     }
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    // the setters switch the color mode, Home Assistant reports the real one afterwards
-    await super.updateValue(property, value);
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -1005,8 +997,7 @@ export class HaSirenControl extends SirenControl {
     this._writeState(partial);
   }
 
-  override async updateValue(property: string, value: unknown): Promise<void> {
-    this._writeState({ [property]: value });
+  protected override async _applyValue(property: string, value: unknown): Promise<void> {
     await this.command(property, value);
   }
 }
@@ -1215,6 +1206,22 @@ const LIGHT_BRIGHTNESS: string = LightProperty.Brightness;
 const LIGHT_COLOR_TEMPERATURE: string = LightProperty.ColorTemperature;
 const LIGHT_COLOR: string = LightProperty.Color;
 const SIREN_ACTIVE: string = SirenProperty.Active;
+
+async function commandTarget(control: HaControl, command: CommandFn, property: string, value: unknown): Promise<void> {
+  if (await command(property, value)) control.writeStates({ [property]: value });
+}
+
+export async function sendCommand(client: HaClient, logger: LoggerService, kind: ControlKind, entityId: string, property: string, value: unknown): Promise<boolean> {
+  const call = commandToService(kind, entityId, property, value);
+  if (!call) return false;
+  try {
+    await client.callService(call.domain, call.service, call.data ?? {});
+  } catch (error) {
+    logger.error(`Command for ${entityId} failed:`, error);
+    throw error;
+  }
+  return true;
+}
 
 export function commandToService(kind: ControlKind, entityId: string, property: string, value: unknown): ServiceCall | undefined {
   const data = { entity_id: entityId };
