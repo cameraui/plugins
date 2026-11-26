@@ -12,9 +12,12 @@ import (
 	sdk "github.com/cameraui/sdk/go"
 
 	"github.com/shareed2k/reolinkproxy/pkg/baichuan"
+	"github.com/shareed2k/reolinkproxy/pkg/bridge"
 )
 
 const controlTimeout = 10 * time.Second
+
+var errPTZUnsupported = errors.New("the camera does not take PTZ commands")
 
 type reolinkSiren struct {
 	*sdk.SirenControl
@@ -28,34 +31,18 @@ func newReolinkSiren(cam *reolinkCamera) *reolinkSiren {
 	}
 }
 
-func (s *reolinkSiren) SetActive() {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to activate siren:", err)
-		return
+func (s *reolinkSiren) SetActive() error {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.SetSiren(ctx, true) }); err != nil {
+		return fmt.Errorf("activate siren: %w", err)
 	}
-	if err := cam.SetSiren(ctx, true); err != nil {
-		s.cam.logger.Error("Failed to activate siren:", err)
-		return
-	}
-	s.SirenControl.SetActive()
+	return s.SirenControl.SetActive()
 }
 
-func (s *reolinkSiren) SetInactive() {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to deactivate siren:", err)
-		return
+func (s *reolinkSiren) SetInactive() error {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.SetSiren(ctx, false) }); err != nil {
+		return fmt.Errorf("deactivate siren: %w", err)
 	}
-	if err := cam.SetSiren(ctx, false); err != nil {
-		s.cam.logger.Error("Failed to deactivate siren:", err)
-		return
-	}
-	s.SirenControl.SetInactive()
+	return s.SirenControl.SetInactive()
 }
 
 type reolinkSpotlight struct {
@@ -70,34 +57,18 @@ func newReolinkSpotlight(cam *reolinkCamera) *reolinkSpotlight {
 	}
 }
 
-func (s *reolinkSpotlight) SetOn() {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to turn spotlight on:", err)
-		return
+func (s *reolinkSpotlight) SetOn() error {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.SetWhiteLed(ctx, true) }); err != nil {
+		return fmt.Errorf("turn spotlight on: %w", err)
 	}
-	if err := cam.SetWhiteLed(ctx, true); err != nil {
-		s.cam.logger.Error("Failed to turn spotlight on:", err)
-		return
-	}
-	s.LightControl.SetOn()
+	return s.LightControl.SetOn()
 }
 
-func (s *reolinkSpotlight) SetOff() {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to turn spotlight off:", err)
-		return
+func (s *reolinkSpotlight) SetOff() error {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.SetWhiteLed(ctx, false) }); err != nil {
+		return fmt.Errorf("turn spotlight off: %w", err)
 	}
-	if err := cam.SetWhiteLed(ctx, false); err != nil {
-		s.cam.logger.Error("Failed to turn spotlight off:", err)
-		return
-	}
-	s.LightControl.SetOff()
+	return s.LightControl.SetOff()
 }
 
 const presetRefreshInterval = time.Minute
@@ -222,32 +193,23 @@ func (s *reolinkPTZ) refreshPresets() {
 	}
 }
 
-func (s *reolinkPTZ) SetTargetPreset(name string) {
+func (s *reolinkPTZ) SetTargetPreset(name string) error {
 	if name == "" {
-		return
+		return nil
 	}
 
 	s.presetMu.Lock()
 	id, ok := s.presetIDs[name]
 	s.presetMu.Unlock()
 	if !ok {
-		s.cam.logger.Warn("Unknown PTZ preset:", name)
-		return
+		return fmt.Errorf("unknown PTZ preset %q", name)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to move to PTZ preset", name, ":", err)
-		return
-	}
-	if err := cam.PTZPreset(ctx, id); err != nil {
-		s.cam.logger.Error("Failed to move to PTZ preset", name, ":", err)
-		return
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.PTZPreset(ctx, id) }); err != nil {
+		return fmt.Errorf("move to PTZ preset %q: %w", name, err)
 	}
 	s.forgetMove()
-	s.PTZControl.SetTargetPreset(name)
+	return s.PTZControl.SetTargetPreset(name)
 }
 
 func equalStrings(a []string, b []string) bool {
@@ -262,41 +224,30 @@ func equalStrings(a []string, b []string) bool {
 	return true
 }
 
-func (s *reolinkPTZ) SetVelocity(value sdk.PTZDirection) {
+func (s *reolinkPTZ) SetVelocity(value sdk.PTZDirection) error {
 	if s.unsupported.Load() {
-		return
+		return errPTZUnsupported
 	}
 
 	command, speed := ptzCommand(value)
 	if s.repeatsMove(ptzMove{command: command, speed: speed}) {
-		return
+		return nil
 	}
 
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.forgetMove()
-		s.cam.logger.Error("PTZ command failed:", err)
-		return
-	}
-	if err := cam.PTZ(ctx, command, speed); err != nil {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.PTZ(ctx, command, speed) }); err != nil {
 		s.forgetMove()
 		var statusErr *baichuan.StatusError
 		if errors.As(err, &statusErr) && s.unsupported.CompareAndSwap(false, true) {
 			s.cam.logger.Warn("Camera rejected PTZ command (not a PTZ model?), disabling PTZ control. Re-adopt the camera without PTZ to remove the sensor.")
-			return
+			return errPTZUnsupported
 		}
-		if !s.unsupported.Load() {
-			s.cam.logger.Error("PTZ command failed:", err)
-		}
-		return
+		return fmt.Errorf("PTZ %s: %w", command, err)
 	}
 	s.cam.logger.Trace(fmt.Sprintf("PTZ %s %d (pan %.2f, tilt %.2f, zoom %.2f), camera answered in %d ms",
 		command, speed, value.PanSpeed, value.TiltSpeed, value.ZoomSpeed, time.Since(start).Milliseconds()))
-	s.PTZControl.SetVelocity(value)
 	s.SetMoving(command != "Stop")
+	return s.PTZControl.SetVelocity(value)
 }
 
 func (s *reolinkPTZ) repeatsMove(move ptzMove) bool {

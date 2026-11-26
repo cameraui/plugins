@@ -200,6 +200,16 @@ func (c *reolinkCamera) cam() (*bridge.Camera, error) {
 	return c.bridgeCam, nil
 }
 
+func (c *reolinkCamera) control(do func(ctx context.Context, cam *bridge.Camera) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
+	defer cancel()
+	cam, err := c.cam()
+	if err != nil {
+		return err
+	}
+	return do(ctx, cam)
+}
+
 func (c *reolinkCamera) watchMainsPowered() {
 	schema := mainsPoweredSchema(!c.settings.BatteryCamera, func(newValue, _ any) any {
 		powered := truthy(newValue, false)
@@ -327,7 +337,7 @@ func (c *reolinkCamera) subscribeEvents(bridgeCam *bridge.Camera) {
 			c.doorbellSensor = sensor
 		})
 		if c.doorbellSensor != nil {
-			c.doorbellSensor.Trigger()
+			_ = c.doorbellSensor.Trigger()
 		}
 	})
 
@@ -358,9 +368,9 @@ func (c *reolinkCamera) subscribeEvents(bridgeCam *bridge.Camera) {
 			return
 		}
 		if on {
-			c.spotlight.LightControl.SetOn()
+			_ = c.spotlight.LightControl.SetOn()
 		} else {
-			c.spotlight.LightControl.SetOff()
+			_ = c.spotlight.LightControl.SetOff()
 		}
 	})
 

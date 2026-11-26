@@ -60,44 +60,30 @@ func newReolinkChime(cam *reolinkCamera, stored storedChime) *reolinkChime {
 		id:  stored.ID,
 	}
 	chime.SetCapabilities([]string{sdk.ChimeCapabilityVolume})
-	chime.ChimeControl.SetTone(stored.Tone)
+	_ = chime.ChimeControl.SetTone(stored.Tone)
 	return chime
 }
 
-func (s *reolinkChime) Play() {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to ring chime:", err)
-		return
+func (s *reolinkChime) Play() error {
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error {
+		return cam.RingChime(ctx, s.id, chimeToneID(s.GetTone()))
+	}); err != nil {
+		return fmt.Errorf("ring chime: %w", err)
 	}
-	if err := cam.RingChime(ctx, s.id, chimeToneID(s.GetTone())); err != nil {
-		s.cam.logger.Error("Failed to ring chime:", err)
-		return
-	}
-	s.ChimeControl.Play()
+	return s.ChimeControl.Play()
 }
 
-func (s *reolinkChime) SetTone(value string) {
-	s.ChimeControl.SetTone(value)
+func (s *reolinkChime) SetTone(value string) error {
 	s.cam.storeChimeTone(s.id, value)
+	return s.ChimeControl.SetTone(value)
 }
 
-func (s *reolinkChime) SetVolume(value int) {
-	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
-	defer cancel()
-	cam, err := s.cam.cam()
-	if err != nil {
-		s.cam.logger.Error("Failed to set chime volume:", err)
-		return
-	}
+func (s *reolinkChime) SetVolume(value int) error {
 	level := int(math.Round(float64(max(0, min(100, value))) / chimeVolumeStep))
-	if err := cam.SetChimeVolume(ctx, s.id, level); err != nil {
-		s.cam.logger.Error("Failed to set chime volume:", err)
-		return
+	if err := s.cam.control(func(ctx context.Context, cam *bridge.Camera) error { return cam.SetChimeVolume(ctx, s.id, level) }); err != nil {
+		return fmt.Errorf("set chime volume: %w", err)
 	}
-	s.ChimeControl.SetVolume(level * chimeVolumeStep)
+	return s.ChimeControl.SetVolume(level * chimeVolumeStep)
 }
 
 func (s *reolinkChime) refreshVolume(ctx context.Context, cam *bridge.Camera) {
@@ -106,7 +92,7 @@ func (s *reolinkChime) refreshVolume(ctx context.Context, cam *bridge.Camera) {
 		s.cam.logger.Warn("Failed to read chime volume:", err)
 		return
 	}
-	s.ChimeControl.SetVolume(params.Volume * chimeVolumeStep)
+	_ = s.ChimeControl.SetVolume(params.Volume * chimeVolumeStep)
 }
 
 func (c *reolinkCamera) addChime(stored storedChime) error {
