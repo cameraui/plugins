@@ -656,8 +656,9 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
   }
 
   public override async setTargetPreset(value: string | undefined): Promise<void> {
-    const id = value === undefined ? undefined : this.presetIds.get(value);
-    if (id === undefined) return;
+    if (value === undefined) return;
+    const id = this.presetIds.get(value);
+    if (id === undefined) throw new Error(`Unknown preset ${value}`);
     await runCommand(this.logger, `move to ${value}`, async () => {
       await required(this.device?.ptz?.(), this.displayName).preset().goto(id);
       await super.setTargetPreset(value);
@@ -709,6 +710,7 @@ async function runCommand(logger: LoggerService, action: string, fn: () => Promi
     await fn();
   } catch (error) {
     logger.error(`Could not ${action}: ${errorMessage(error)}`);
+    throw error;
   }
 }
 

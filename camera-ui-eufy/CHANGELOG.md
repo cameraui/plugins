@@ -7,6 +7,7 @@
 - **Eufy smart lights can be adopted on the Sensors page**, such as the Permanent Outdoor Lights E22, and switched and dimmed there.
 - **The freeze alarm of the Water and Freeze Sensor comes to camera.ui**, as a sensor of its own next to the leak.
 - **An entry sensor shows when it is taken off its mount**, as a tamper sensor next to the contact.
+- **A command the Eufy device refuses no longer counts as done.** camera.ui shows the old state again, and an automation stops at that step.
 - **The live view of a Floodlight Cam T8420 keeps running.** It stopped after about a minute before.
 - **The Smart Lock Touch (T8510) with a Wi-Fi Bridge locks and unlocks.** It did not react to any command from camera.ui before.
 - **A camera behind a HomeBase 3 switches from RTSP to P2P right away.** It waited half a minute and logged that the RTSP stream could not be withdrawn.
