@@ -97,6 +97,7 @@ export class RingLightControl extends LightControl {
       await super.setOn();
     } catch (error) {
       this.logger.error('Could not turn on the Ring light:', error);
+      throw error;
     }
   }
 
@@ -107,6 +108,7 @@ export class RingLightControl extends LightControl {
       await super.setOff();
     } catch (error) {
       this.logger.error('Could not turn off the Ring light:', error);
+      throw error;
     }
   }
 
@@ -162,6 +164,7 @@ export class RingSirenControl extends SirenControl {
       await super.setActive();
     } catch (error) {
       this.logger.error('Could not turn on the Ring siren:', error);
+      throw error;
     }
   }
 
@@ -171,6 +174,7 @@ export class RingSirenControl extends SirenControl {
       await super.setInactive();
     } catch (error) {
       this.logger.error('Could not turn off the Ring siren:', error);
+      throw error;
     }
   }
 }
@@ -205,6 +209,7 @@ export class RingInHomeChime extends SwitchControl {
       await super.setOn();
     } catch (error) {
       this.logger.error('Could not turn on the in-home chime:', error);
+      throw error;
     }
   }
 
@@ -214,6 +219,7 @@ export class RingInHomeChime extends SwitchControl {
       await super.setOff();
     } catch (error) {
       this.logger.error('Could not turn off the in-home chime:', error);
+      throw error;
     }
   }
 }

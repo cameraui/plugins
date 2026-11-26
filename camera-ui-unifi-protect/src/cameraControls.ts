@@ -79,7 +79,7 @@ export class ProtectCameraSwitch extends SwitchControl<CameraSwitchStorage> {
 
   private async switchTo(on: boolean): Promise<void> {
     const patch = this.spec.patch(on, this.connected ? this.storage.values.restore : undefined);
-    if (!(await run(this.logger, `switch ${this.displayName}`, () => this.camera().update(patch)))) return;
+    await run(this.logger, `switch ${this.displayName}`, () => this.camera().update(patch));
     if (on) await super.setOn();
     else await super.setOff();
   }
@@ -119,7 +119,7 @@ export class ProtectDoorLock extends LockControl {
   }
 
   private async unlock(): Promise<void> {
-    if (!(await run(this.logger, `unlock ${this.displayName}`, () => this.camera().unlock()))) return;
+    await run(this.logger, `unlock ${this.displayName}`, () => this.camera().unlock());
     await super.setTargetState(LockState.Unsecured);
     if (this.reported) return;
     clearTimeout(this.relock);
@@ -128,7 +128,7 @@ export class ProtectDoorLock extends LockControl {
 
   private async lock(): Promise<void> {
     // a door that cannot lock on request locks by itself
-    if (this.canLock && !(await run(this.logger, `lock ${this.displayName}`, () => this.request('/lock', 'POST')))) return;
+    if (this.canLock) await run(this.logger, `lock ${this.displayName}`, () => this.request('/lock', 'POST'));
     clearTimeout(this.relock);
     await super.setTargetState(LockState.Secured);
   }
@@ -146,10 +146,10 @@ export class ProtectFlashlight extends LightControl {
   }
 
   override async setOn(): Promise<void> {
-    if (!(await this.flash())) return;
+    await this.flash();
     clearInterval(this.pulse);
-    this.pulse = setInterval(async () => {
-      if (!(await this.flash())) await this.setOff();
+    this.pulse = setInterval(() => {
+      this.flash().catch(() => this.setOff());
     }, FLASHLIGHT_PULSE_MS);
     await super.setOn();
   }
@@ -164,7 +164,7 @@ export class ProtectFlashlight extends LightControl {
     clearInterval(this.pulse);
   }
 
-  private flash(): Promise<boolean> {
+  private flash(): Promise<void> {
     return run(this.logger, `turn on ${this.displayName}`, () => this.camera().turnOnFlashlight());
   }
 }

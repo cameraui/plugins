@@ -54,8 +54,7 @@ export class ProtectPtz extends PTZControl {
   override async setVelocity(velocity: PTZDirection | undefined): Promise<void> {
     if (!velocity) return;
     const stop = velocity.panSpeed === 0 && velocity.tiltSpeed === 0 && velocity.zoomSpeed === 0;
-    const sent = await this.move('continuous', { x: speed(velocity.panSpeed), y: speed(velocity.tiltSpeed), z: speed(velocity.zoomSpeed) });
-    if (!sent) return;
+    await this.move('continuous', { x: speed(velocity.panSpeed), y: speed(velocity.tiltSpeed), z: speed(velocity.zoomSpeed) });
 
     await super.setVelocity(velocity);
     if (stop) {
@@ -69,7 +68,7 @@ export class ProtectPtz extends PTZControl {
   override async setRelativeMove(move: PTZRelativeMove): Promise<void> {
     // protect centres the view on a point of the viewport: y grows downwards, z 1000 zooms in 2x and 250 out 2x
     const point = { x: viewport(move.panDelta), y: viewport(-move.tiltDelta), ...(move.zoomDelta && { z: zoomPoint(move.zoomDelta) }) };
-    if (!(await this.move('center', point))) return;
+    await this.move('center', point);
     await super.setRelativeMove(move);
     this.settle();
   }
@@ -77,20 +76,14 @@ export class ProtectPtz extends PTZControl {
   override async setTargetPreset(name: string | undefined): Promise<void> {
     if (!name) return;
     const slot = this.slots.get(name);
-    if (slot === undefined) {
-      this.logger.warn(`UniFi Protect has no PTZ preset named ${name}`);
-      return;
-    }
-    if (!(await this.goto(slot))) return;
+    if (slot === undefined) throw new Error(`UniFi Protect has no PTZ preset named ${name}`);
+    await this.goto(slot);
     await super.setTargetPreset(name);
   }
 
   override async setPosition(position: PTZPosition): Promise<void> {
     // camera.ui asks for home with the origin, protect has no absolute move
-    if (position.pan || position.tilt || position.zoom) {
-      this.logger.warn('UniFi Protect cameras move to presets and by direction, not to a position');
-      return;
-    }
+    if (position.pan || position.tilt || position.zoom) throw new Error('UniFi Protect cameras move to presets and by direction, not to a position');
     await this.goto(HOME_SLOT);
   }
 
@@ -104,23 +97,21 @@ export class ProtectPtz extends PTZControl {
     clearTimeout(this.settleTimer);
   }
 
-  private async goto(slot: number): Promise<boolean> {
-    const sent = await this.send(`/ptz/goto/${slot}`);
-    if (sent) this.settle();
-    return sent;
+  private async goto(slot: number): Promise<void> {
+    await this.send(`/ptz/goto/${slot}`);
+    this.settle();
   }
 
-  private move(type: 'continuous' | 'center', payload: Record<string, number>): Promise<boolean> {
+  private move(type: 'continuous' | 'center', payload: Record<string, number>): Promise<void> {
     return this.send('/move', { type, payload });
   }
 
-  private async send(path: string, payload?: object): Promise<boolean> {
+  private async send(path: string, payload?: object): Promise<void> {
     try {
       await this.request(path, 'POST', payload);
-      return true;
     } catch (error) {
       this.logger.warn(`PTZ command to UniFi Protect failed: ${error.message}`);
-      return false;
+      throw error;
     }
   }
 

@@ -90,19 +90,22 @@ export class ProtectLight extends LightControl {
   }
 
   override async setOn(): Promise<void> {
-    if (await this.patch('turn on', { lightOnSettings: { isLedForceOn: true } })) await super.setOn();
+    await this.patch('turn on', { lightOnSettings: { isLedForceOn: true } });
+    await super.setOn();
   }
 
   override async setOff(): Promise<void> {
-    if (await this.patch('turn off', { lightOnSettings: { isLedForceOn: false } })) await super.setOff();
+    await this.patch('turn off', { lightOnSettings: { isLedForceOn: false } });
+    await super.setOff();
   }
 
   override async setBrightness(value: number): Promise<void> {
     const ledLevel = 1 + Math.round((clamp(value, 0, 100) / 100) * (LED_LEVELS - 1));
-    if (await this.patch('dim', { lightDeviceSettings: { ledLevel } })) await super.setBrightness(value);
+    await this.patch('dim', { lightDeviceSettings: { ledLevel } });
+    await super.setBrightness(value);
   }
 
-  private patch(action: string, payload: object): Promise<boolean> {
+  private patch(action: string, payload: object): Promise<void> {
     return run(this.context.logger, `${action} ${this.displayName}`, () => this.context.api(`/api/lights/${this.lightId}`, 'PATCH', payload));
   }
 }
@@ -141,7 +144,7 @@ export class ProtectRelayOutput extends SwitchControl {
     const pulse = (output.pulseDuration ?? 0) > 0;
     const toggle = on ? pulse || output.state !== 'on' : !pulse && output.state === 'on';
     const path = `/api/relays/${this.relayId}/outputs/${this.outputId}/activate`;
-    if (toggle && !(await run(this.context.logger, `switch ${this.displayName}`, () => this.context.api(path, 'POST')))) return;
+    if (toggle) await run(this.context.logger, `switch ${this.displayName}`, () => this.context.api(path, 'POST'));
     if (on) await super.setOn();
     else if (!pulse) await super.setOff();
   }
@@ -181,7 +184,7 @@ export class ProtectStatusLight extends SwitchControl {
     if (!this.modelKey) return;
     const payload = this.modelKey === 'light' ? { lightDeviceSettings: { isIndicatorEnabled: on } } : { ledSettings: { isEnabled: on } };
     const path = `/api/${this.modelKey}s/${this.deviceId}`;
-    if (!(await run(this.context.logger, `switch ${this.displayName}`, () => this.context.api(path, 'PATCH', payload)))) return;
+    await run(this.context.logger, `switch ${this.displayName}`, () => this.context.api(path, 'PATCH', payload));
     if (on) await super.setOn();
     else await super.setOff();
   }
@@ -222,21 +225,19 @@ export class ProtectSiren extends SirenControl<SirenStorage> {
 
   override async setActive(): Promise<void> {
     const duration = Number(this.storage.values.duration ?? DEFAULT_SIREN_DURATION);
-    const played = await run(this.context.logger, `sound ${this.displayName}`, () =>
-      this.context.api(`/integration/v1/sirens/${this.sirenId}/play`, 'POST', { duration }),
-    );
-    if (played) await super.setActive();
+    await run(this.context.logger, `sound ${this.displayName}`, () => this.context.api(`/integration/v1/sirens/${this.sirenId}/play`, 'POST', { duration }));
+    await super.setActive();
   }
 
   override async setInactive(): Promise<void> {
-    const stopped = await run(this.context.logger, `stop ${this.displayName}`, () => this.context.api(`/api/sirens/${this.sirenId}/stop`, 'POST'));
-    if (stopped) await super.setInactive();
+    await run(this.context.logger, `stop ${this.displayName}`, () => this.context.api(`/api/sirens/${this.sirenId}/stop`, 'POST'));
+    await super.setInactive();
   }
 
   override async setVolume(value: number): Promise<void> {
     const volume = Math.round(clamp(value, 1, 100));
-    const set = await run(this.context.logger, `set the volume of ${this.displayName}`, () => this.context.api(`/api/sirens/${this.sirenId}`, 'PATCH', { volume }));
-    if (set) await super.setVolume(volume);
+    await run(this.context.logger, `set the volume of ${this.displayName}`, () => this.context.api(`/api/sirens/${this.sirenId}`, 'PATCH', { volume }));
+    await super.setVolume(volume);
   }
 }
 
@@ -274,21 +275,23 @@ export class ProtectChime extends ProtectRingtonePlayer {
 
   override async play(): Promise<void> {
     const payload = { ...(this.tone && { ringtoneId: this.tone }), volume: this.volume, repeatTimes: this.repeat };
-    const played = await run(this.context.logger, `play ${this.displayName}`, () => this.context.api(`/api/chimes/${this.chimeId}/play-speaker`, 'POST', payload));
-    if (played) await super.play();
+    await run(this.context.logger, `play ${this.displayName}`, () => this.context.api(`/api/chimes/${this.chimeId}/play-speaker`, 'POST', payload));
+    await super.play();
   }
 
   override async setVolume(value: number): Promise<void> {
     const volume = Math.round(clamp(value, 0, 100));
-    if (await this.patch('set the volume of', { volume })) await super.setVolume(volume);
+    await this.patch('set the volume of', { volume });
+    await super.setVolume(volume);
   }
 
   override async setRepeat(value: number): Promise<void> {
     const repeatTimes = Math.round(clamp(value, 1, 10));
-    if (await this.patch('set the repeats of', { repeatTimes })) await super.setRepeat(repeatTimes);
+    await this.patch('set the repeats of', { repeatTimes });
+    await super.setRepeat(repeatTimes);
   }
 
-  private patch(action: string, payload: object): Promise<boolean> {
+  private patch(action: string, payload: object): Promise<void> {
     return run(this.context.logger, `${action} ${this.displayName}`, () => this.context.api(`/api/chimes/${this.chimeId}`, 'PATCH', payload));
   }
 }
@@ -310,19 +313,16 @@ export class ProtectSpeaker extends ProtectRingtonePlayer {
   }
 
   override async play(): Promise<void> {
-    if (!this.tone) {
-      this.context.logger.warn(`${this.displayName} has no ringtone to play, add one to the speaker in UniFi Protect`);
-      return;
-    }
+    if (!this.tone) throw new Error(`${this.displayName} has no ringtone to play, add one to the speaker in UniFi Protect`);
     const payload = { ringtoneId: this.tone, repeat: this.repeat };
-    const played = await run(this.context.logger, `play ${this.displayName}`, () => this.context.api(`/api/speakers/${this.speakerId}/play-audio`, 'POST', payload));
-    if (played) await super.play();
+    await run(this.context.logger, `play ${this.displayName}`, () => this.context.api(`/api/speakers/${this.speakerId}/play-audio`, 'POST', payload));
+    await super.play();
   }
 
   override async setVolume(value: number): Promise<void> {
     const volume = Math.round(clamp(value, 0, 100));
-    const set = await run(this.context.logger, `set the volume of ${this.displayName}`, () => this.context.api(`/api/speakers/${this.speakerId}`, 'PATCH', { volume }));
-    if (set) await super.setVolume(volume);
+    await run(this.context.logger, `set the volume of ${this.displayName}`, () => this.context.api(`/api/speakers/${this.speakerId}`, 'PATCH', { volume }));
+    await super.setVolume(volume);
   }
 
   override async setRepeat(value: number): Promise<void> {
@@ -365,14 +365,16 @@ export class ProtectDisplay extends DisplayControl {
 
   override async setMessage(value: string): Promise<void> {
     const shown = value ? { type: CUSTOM_MESSAGE, text: value, resetAt: this.resetAt() } : { resetAt: Date.now() };
-    if (await this.show(value ? 'show a message on' : 'clear', shown)) await super.setMessage(value);
+    await this.show(value ? 'show a message on' : 'clear', shown);
+    await super.setMessage(value);
   }
 
   override async setPreset(value: string): Promise<void> {
     const preset = this.presets.find((candidate) => presetValue(candidate) === value);
-    if (value && !preset) return;
+    if (value && !preset) throw new Error(`Unknown preset ${value}`);
     const shown = preset ? { type: preset.type, text: preset.text, resetAt: this.resetAt() } : { resetAt: Date.now() };
-    if (await this.show(preset ? 'show a message on' : 'clear', shown)) await super.setPreset(value);
+    await this.show(preset ? 'show a message on' : 'clear', shown);
+    await super.setPreset(value);
   }
 
   protected override onStop(): void {
@@ -383,7 +385,7 @@ export class ProtectDisplay extends DisplayControl {
     return this.duration > 0 ? Date.now() + this.duration * 1000 : null;
   }
 
-  private show(action: string, lcdMessage: DeepPartial<ProtectCameraLcdMessageConfig>): Promise<boolean> {
+  private show(action: string, lcdMessage: DeepPartial<ProtectCameraLcdMessageConfig>): Promise<void> {
     return run(this.logger, `${action} ${this.displayName}`, () => this.camera().update({ lcdMessage }));
   }
 }
@@ -428,8 +430,9 @@ export class ProtectAlarm extends SecuritySystem<AlarmStorage> {
   }
 
   override async setTargetState(value: SecuritySystemState): Promise<void> {
-    const sent = value === SecuritySystemState.Disarmed ? await this.disarm() : await this.arm(value);
-    if (sent) this._writeState({ [SecuritySystemProperty.TargetState]: value });
+    if (value === SecuritySystemState.Disarmed) await this.disarm();
+    else await this.arm(value);
+    this._writeState({ [SecuritySystemProperty.TargetState]: value });
   }
 
   protected override onStart(): void {
@@ -455,15 +458,14 @@ export class ProtectAlarm extends SecuritySystem<AlarmStorage> {
     this._writeState({ [SecuritySystemProperty.TargetState]: state, [SecuritySystemProperty.CurrentState]: current });
   }
 
-  private async arm(state: SecuritySystemState): Promise<boolean> {
+  private async arm(state: SecuritySystemState): Promise<void> {
     const mode = ARM_MODES.find((candidate) => candidate.state === state);
     const armProfileId = mode && this.profileFor(mode);
     if (!armProfileId) {
-      this.context.logger.warn(`${this.displayName} has no UniFi Protect arm profile for ${mode?.title.toLowerCase() ?? 'this mode'}, choose one in its settings`);
-      return false;
+      throw new Error(`${this.displayName} has no UniFi Protect arm profile for ${mode?.title.toLowerCase() ?? 'this mode'}, choose one in its settings`);
     }
     const active = this.isActive();
-    return run(this.context.logger, `arm ${this.displayName}`, async () => {
+    await run(this.context.logger, `arm ${this.displayName}`, async () => {
       // protect refuses to switch profiles while armed
       if (active) await this.context.api('/api/arm/disable', 'POST');
       await this.context.api('/api/arm', 'PATCH', { armProfileId });
@@ -471,9 +473,9 @@ export class ProtectAlarm extends SecuritySystem<AlarmStorage> {
     });
   }
 
-  private async disarm(): Promise<boolean> {
-    if (!this.isActive()) return true;
-    return run(this.context.logger, `disarm ${this.displayName}`, () => this.context.api('/api/arm/disable', 'POST'));
+  private async disarm(): Promise<void> {
+    if (!this.isActive()) return;
+    await run(this.context.logger, `disarm ${this.displayName}`, () => this.context.api('/api/arm/disable', 'POST'));
   }
 
   private isActive(): boolean {

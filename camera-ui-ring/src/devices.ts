@@ -95,11 +95,13 @@ class RingSwitch extends SwitchControl {
   }
 
   override async setOn(): Promise<void> {
-    if (await run(this.logger, `turn on ${this.name}`, () => this.send(true))) await super.setOn();
+    await run(this.logger, `turn on ${this.name}`, () => this.send(true));
+    await super.setOn();
   }
 
   override async setOff(): Promise<void> {
-    if (await run(this.logger, `turn off ${this.name}`, () => this.send(false))) await super.setOff();
+    await run(this.logger, `turn off ${this.name}`, () => this.send(false));
+    await super.setOff();
   }
 
   sync(on: boolean): void {
@@ -119,11 +121,13 @@ class RingOutlet extends OutletControl {
   }
 
   override async setOn(): Promise<void> {
-    if (await run(this.logger, `turn on ${this.name}`, () => this.send(true))) await super.setOn();
+    await run(this.logger, `turn on ${this.name}`, () => this.send(true));
+    await super.setOn();
   }
 
   override async setOff(): Promise<void> {
-    if (await run(this.logger, `turn off ${this.name}`, () => this.send(false))) await super.setOff();
+    await run(this.logger, `turn off ${this.name}`, () => this.send(false));
+    await super.setOff();
   }
 
   sync(on: boolean): void {
@@ -145,16 +149,20 @@ class RingLight extends LightControl {
   }
 
   override async setOn(): Promise<void> {
-    if (await run(this.logger, `turn on ${this.name}`, () => this.send(true))) await super.setOn();
+    await run(this.logger, `turn on ${this.name}`, () => this.send(true));
+    await super.setOn();
   }
 
   override async setOff(): Promise<void> {
-    if (await run(this.logger, `turn off ${this.name}`, () => this.send(false))) await super.setOff();
+    await run(this.logger, `turn off ${this.name}`, () => this.send(false));
+    await super.setOff();
   }
 
   override async setBrightness(value: number): Promise<void> {
     const dim = this.dim;
-    if (dim && (await run(this.logger, `dim ${this.name}`, () => dim(value)))) await super.setBrightness(value);
+    if (!dim) return;
+    await run(this.logger, `dim ${this.name}`, () => dim(value));
+    await super.setBrightness(value);
   }
 
   sync(on: boolean, level?: number): void {
@@ -177,15 +185,18 @@ class RingFan extends FanControl {
   }
 
   override async setOn(): Promise<void> {
-    if (await run(this.logger, `turn on ${this.name}`, () => this.send(true))) await super.setOn();
+    await run(this.logger, `turn on ${this.name}`, () => this.send(true));
+    await super.setOn();
   }
 
   override async setOff(): Promise<void> {
-    if (await run(this.logger, `turn off ${this.name}`, () => this.send(false))) await super.setOff();
+    await run(this.logger, `turn off ${this.name}`, () => this.send(false));
+    await super.setOff();
   }
 
   override async setSpeed(value: number): Promise<void> {
-    if (await run(this.logger, `set the speed of ${this.name}`, () => this.sendSpeed(value))) await super.setSpeed(value);
+    await run(this.logger, `set the speed of ${this.name}`, () => this.sendSpeed(value));
+    await super.setSpeed(value);
   }
 
   sync(on: boolean, level?: number): void {
@@ -208,7 +219,8 @@ class RingValve extends ValveControl {
 
   override async setTargetState(value: ValveState): Promise<void> {
     const open = value === ValveState.Open;
-    if (await run(this.logger, `${open ? 'open' : 'close'} ${this.name}`, () => this.send(open))) await super.setTargetState(value);
+    await run(this.logger, `${open ? 'open' : 'close'} ${this.name}`, () => this.send(open));
+    await super.setTargetState(value);
   }
 
   sync(open: boolean): void {
@@ -229,7 +241,8 @@ class RingLock extends LockControl {
   override async setTargetState(value: LockState): Promise<void> {
     if (value !== LockState.Secured && value !== LockState.Unsecured) return;
     const lock = value === LockState.Secured;
-    if (await run(this.logger, `${lock ? 'lock' : 'unlock'} ${this.name}`, () => this.send(lock))) await super.setTargetState(value);
+    await run(this.logger, `${lock ? 'lock' : 'unlock'} ${this.name}`, () => this.send(lock));
+    await super.setTargetState(value);
   }
 
   sync(state: LockState): void {
@@ -254,7 +267,8 @@ class RingIntercomLock extends LockControl {
   override async setTargetState(value: LockState): Promise<void> {
     // the intercom only opens, it locks again by itself
     if (value !== LockState.Unsecured) return;
-    if (await run(this.logger, `open ${this.name}`, this.unlock)) this.markUnlocked();
+    await run(this.logger, `open ${this.name}`, this.unlock);
+    this.markUnlocked();
   }
 
   markUnlocked(): void {
@@ -281,11 +295,13 @@ class RingSiren extends SirenControl {
   }
 
   override async setActive(): Promise<void> {
-    if (await run(this.logger, `sound ${this.name}`, () => this.send(true))) await super.setActive();
+    await run(this.logger, `sound ${this.name}`, () => this.send(true));
+    await super.setActive();
   }
 
   override async setInactive(): Promise<void> {
-    if (await run(this.logger, `silence ${this.name}`, () => this.send(false))) await super.setInactive();
+    await run(this.logger, `silence ${this.name}`, () => this.send(false));
+    await super.setInactive();
   }
 
   sync(active: boolean): void {
@@ -309,7 +325,8 @@ class RingSecurity extends SecuritySystem {
     const state = value === SecuritySystemState.NightArm ? SecuritySystemState.StayArm : value;
     if (state === SecuritySystemState.AlarmTriggered) return;
     const action = state === SecuritySystemState.Disarmed ? 'disarm' : 'arm';
-    if (await run(this.logger, `${action} ${this.name}`, () => this.send(state))) await super.setTargetState(state);
+    await run(this.logger, `${action} ${this.name}`, () => this.send(state));
+    await super.setTargetState(state);
   }
 
   sync(target: SecuritySystemState, triggered = false): void {
@@ -338,12 +355,14 @@ class RingChimePlayer extends ChimeControl {
 
   override async play(): Promise<void> {
     const kind = this.tone === 'motion' ? 'motion' : 'ding';
-    if (await run(this.logger, `play ${this.name}`, () => this.chime().playSound(kind))) await super.play();
+    await run(this.logger, `play ${this.name}`, () => this.chime().playSound(kind));
+    await super.play();
   }
 
   override async setVolume(value: number): Promise<void> {
     const volume = Math.round((value / 100) * CHIME_VOLUME_MAX);
-    if (await run(this.logger, `set the volume of ${this.name}`, () => this.chime().setVolume(volume))) await super.setVolume(value);
+    await run(this.logger, `set the volume of ${this.name}`, () => this.chime().setVolume(volume));
+    await super.setVolume(value);
   }
 
   sync(volume: number): void {
@@ -375,13 +394,12 @@ export function createSensor(family: Family, kind: string, name: string, options
   }
 }
 
-export async function run(logger: LoggerService, action: string, call: () => Promise<unknown> | void): Promise<boolean> {
+async function run(logger: LoggerService, action: string, call: () => Promise<unknown> | void): Promise<void> {
   try {
     await call();
-    return true;
   } catch (error) {
     logger.warn(`Could not ${action}: ${error instanceof Error ? error.message : error}`);
-    return false;
+    throw error;
   }
 }
 
