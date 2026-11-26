@@ -157,6 +157,49 @@ export class StreamingSession {
     });
   }
 
+  public async activate(startStreamRequest: StartStreamRequest, matchRequestedWidth = false): Promise<void> {
+    this.cameraLogger.debug('Starting stream:', startStreamRequest);
+    this.setupInactivityDetection();
+
+    const placeholder = placeholderImageFor(this.cameraDevice);
+    if (placeholder) {
+      const reason = this.cameraDevice.privacy.enabled ? 'privacy mode' : this.cameraDevice.disabled ? 'disabled' : 'offline';
+      this.cameraLogger.log(`Camera unavailable, streaming placeholder (${reason})`);
+      await this.runPlaceholder(placeholder, startStreamRequest);
+      return;
+    }
+
+    this.startStreamRequest = startStreamRequest;
+    this.requestedVideo = startStreamRequest.video;
+    const main = this.cameraDevice.streamSource;
+    const source = matchRequestedWidth ? this.videoSourceFor(startStreamRequest.video.width) : main;
+    if (source._id !== main._id) {
+      this.cameraLogger.log(`[RTP] HomeKit asks for a small picture, video starts on ${source.name}`);
+    }
+
+    const video = this.createVideoSession(source);
+    this.videoSwitch = new VideoSourceSwitch(video, (session, previous, waitedMs) => {
+      this.cameraLogger.log(`[RTP] Switched video to ${this.videoSessions.get(session)?.name} at its keyframe after ${waitedMs}ms`);
+      this.stopVideoSession(previous);
+    });
+    this.setupRtcpSenderReports(startStreamRequest);
+
+    const width = matchRequestedWidth ? startStreamRequest.video.width : undefined;
+    const videoOptions = this.videoStreamOptions(startStreamRequest, source, startStreamRequest.video, width);
+    await Promise.all([video.startStream(videoOptions), this.startAudio(startStreamRequest)]);
+  }
+
+  public followRequestedVideo(video: ReconfiguredVideoInfo): Promise<void> {
+    this.requestedVideo = video;
+    this.videoChange = this.videoChange.then(() => this.followRequestedSource());
+    return this.videoChange;
+  }
+
+  public stop(): Promise<void> {
+    this.stopPromise ??= Promise.resolve().then(() => this.shutdown());
+    return this.stopPromise;
+  }
+
   private setupInactivityDetection(): void {
     let debounceTimer: NodeJS.Timeout | undefined;
     const resetDebounce = () => {
@@ -215,48 +258,6 @@ export class StreamingSession {
         clearInterval(audioInterval);
       }),
     );
-  }
-
-  public async activate(startStreamRequest: StartStreamRequest, matchRequestedWidth = false): Promise<void> {
-    this.cameraLogger.debug('Starting stream:', startStreamRequest);
-    this.setupInactivityDetection();
-
-    const placeholder = placeholderImageFor(this.cameraDevice);
-    if (placeholder) {
-      this.cameraLogger.log(`Camera unavailable, streaming placeholder (${this.cameraDevice.disabled ? 'disabled' : 'offline'})`);
-      await this.runPlaceholder(placeholder, startStreamRequest);
-      return;
-    }
-
-    this.startStreamRequest = startStreamRequest;
-    this.requestedVideo = startStreamRequest.video;
-    const main = this.cameraDevice.streamSource;
-    const source = matchRequestedWidth ? this.videoSourceFor(startStreamRequest.video.width) : main;
-    if (source._id !== main._id) {
-      this.cameraLogger.log(`[RTP] HomeKit asks for a small picture, video starts on ${source.name}`);
-    }
-
-    const video = this.createVideoSession(source);
-    this.videoSwitch = new VideoSourceSwitch(video, (session, previous, waitedMs) => {
-      this.cameraLogger.log(`[RTP] Switched video to ${this.videoSessions.get(session)?.name} at its keyframe after ${waitedMs}ms`);
-      this.stopVideoSession(previous);
-    });
-    this.setupRtcpSenderReports(startStreamRequest);
-
-    const width = matchRequestedWidth ? startStreamRequest.video.width : undefined;
-    const videoOptions = this.videoStreamOptions(startStreamRequest, source, startStreamRequest.video, width);
-    await Promise.all([video.startStream(videoOptions), this.startAudio(startStreamRequest)]);
-  }
-
-  public followRequestedVideo(video: ReconfiguredVideoInfo): Promise<void> {
-    this.requestedVideo = video;
-    this.videoChange = this.videoChange.then(() => this.followRequestedSource());
-    return this.videoChange;
-  }
-
-  public stop(): Promise<void> {
-    this.stopPromise ??= Promise.resolve().then(() => this.shutdown());
-    return this.stopPromise;
   }
 
   private async shutdown(): Promise<void> {

@@ -2,7 +2,7 @@ import { DoorbellProperty, LightCapability, LightProperty, SirenProperty } from 
 
 import { Characteristic, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { isBatteryInfo, isDoorbellTrigger, isLightControl, isSirenControl, Subscribed } from '../utils/utils.js';
+import { followReachability, isBatteryInfo, isDoorbellTrigger, isLightControl, isSirenControl, Subscribed, writeSensor } from '../utils/utils.js';
 
 import type { BatteryInfoLike, CameraDevice, DetectionEvent, DetectionEventType, Disposable, LightControlLike, SensorLike, SirenControlLike } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
@@ -20,6 +20,7 @@ export class CameraServices extends Subscribed {
 
   private sensorSubscriptions = new Map<string, Disposable>();
   private capabilitySubscriptions = new Map<string, Disposable>();
+  private reachabilitySubscriptions = new Map<string, Disposable>();
   private sensorServices = new Map<string, Service>();
   private doorbellSensorIds = new Set<string>();
   private ringingSensorIds = new Set<string>();
@@ -84,6 +85,8 @@ export class CameraServices extends Subscribed {
     this.sensorSubscriptions.delete(sensorId);
     this.capabilitySubscriptions.get(sensorId)?.dispose();
     this.capabilitySubscriptions.delete(sensorId);
+    this.reachabilitySubscriptions.get(sensorId)?.dispose();
+    this.reachabilitySubscriptions.delete(sensorId);
 
     this.ringingSensorIds.delete(sensorId);
     if (this.doorbellSensorIds.delete(sensorId) && !this.doorbellSensorIds.size && this.cameraDevice.type !== 'doorbell') {
@@ -125,6 +128,11 @@ export class CameraServices extends Subscribed {
       sub.dispose();
     }
     this.capabilitySubscriptions.clear();
+
+    for (const sub of this.reachabilitySubscriptions.values()) {
+      sub.dispose();
+    }
+    this.reachabilitySubscriptions.clear();
 
     this.doorbellSensorIds.clear();
     this.ringingSensorIds.clear();
@@ -238,7 +246,7 @@ export class CameraServices extends Subscribed {
         service
           .getCharacteristic(Characteristic.Brightness)
           .onSet(async (value: CharacteristicValue) => {
-            await sensor.updateValue(LightProperty.Brightness, value);
+            await writeSensor(this.cameraLogger, sensor, LightProperty.Brightness, value);
           })
           .on('change', (change) => {
             if (change.oldValue !== change.newValue) {
@@ -260,7 +268,7 @@ export class CameraServices extends Subscribed {
       lightService
         .getCharacteristic(Characteristic.On)
         .onSet(async (value: CharacteristicValue) => {
-          await sensor.updateValue(LightProperty.On, value);
+          await writeSensor(this.cameraLogger, sensor, LightProperty.On, value);
         })
         .on('change', (change) => {
           if (change.oldValue !== change.newValue) {
@@ -299,6 +307,10 @@ export class CameraServices extends Subscribed {
       }
     });
     this.capabilitySubscriptions.set(sensorId, capSub);
+    this.reachabilitySubscriptions.set(
+      sensorId,
+      followReachability(sensor, () => [lightService]),
+    );
   }
 
   private addSirenService(sensor: SirenControlLike): void {
@@ -316,7 +328,7 @@ export class CameraServices extends Subscribed {
       sirenService
         .getCharacteristic(Characteristic.On)
         .onSet(async (value: CharacteristicValue) => {
-          await sensor.updateValue(SirenProperty.Active, value);
+          await writeSensor(this.cameraLogger, sensor, SirenProperty.Active, value);
         })
         .on('change', (change) => {
           if (change.oldValue !== change.newValue) {
@@ -337,6 +349,10 @@ export class CameraServices extends Subscribed {
       }
     });
     this.sensorSubscriptions.set(sensorId, sub);
+    this.reachabilitySubscriptions.set(
+      sensorId,
+      followReachability(sensor, () => [sirenService]),
+    );
   }
 
   private addBatteryService(sensor: BatteryInfoLike): void {

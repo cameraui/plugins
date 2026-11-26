@@ -1,16 +1,17 @@
-import { SensorType } from '@camera.ui/sdk';
+import { Disposable, SensorType } from '@camera.ui/sdk';
 import { networkInterfaces } from 'node:os';
 
-import { HDSProtocolSpecificErrorReason } from '../hap.js';
+import { Characteristic, HAPStatus, HapStatusError, HDSProtocolSpecificErrorReason, Perms } from '../hap.js';
 
 import type {
   AirPurifierControlLike,
   AudioStreamInfo,
   BatteryInfoLike,
   CameraAspectRatio,
+  CameraDevice,
+  CameraPrivacy,
   CoverControlLike,
   DeviceStorage,
-  Disposable,
   DoorbellTriggerLike,
   HumidifierControlLike,
   LawnMowerControlLike,
@@ -18,6 +19,7 @@ import type {
   LoggerService,
   MediaPlayerControlLike,
   MotionSensorLike,
+  SensorLike,
   SirenControlLike,
   ThermostatControlLike,
   VacuumControlLike,
@@ -25,7 +27,7 @@ import type {
   VideoStreamInfo,
   WaterHeaterControlLike,
 } from '@camera.ui/sdk';
-import type { H264Level, H264Profile } from '../hap.js';
+import type { H264Level, H264Profile, Service } from '../hap.js';
 import type { CameraStorageValues } from '../types.js';
 
 const NAME_LENGTH = 64;
@@ -74,6 +76,41 @@ export class Subscribed {
 
   protected unsubscribeAdditional(): void {
     this.additionalSubscriptions.forEach((subscription) => subscription.dispose());
+  }
+}
+
+const LABEL_CHARACTERISTICS = new Set([Characteristic.Name.UUID, Characteristic.ConfiguredName.UUID, Characteristic.ProgrammableSwitchEvent.UUID]);
+
+export function followReachability(sensor: SensorLike, services: () => readonly Service[]): Disposable {
+  const faulted = new Set<Characteristic>();
+  const show = (): void => {
+    if (sensor.connected && sensor.sourceState !== 'unavailable' && sensor.sourceState !== 'removed') {
+      // the held value clears the fault
+      for (const characteristic of faulted) characteristic.updateValue(characteristic.value);
+      faulted.clear();
+      return;
+    }
+    for (const service of services()) {
+      for (const characteristic of service.characteristics) {
+        if (LABEL_CHARACTERISTICS.has(characteristic.UUID) || !characteristic.props.perms.includes(Perms.PAIRED_READ)) continue;
+        // a read then answers "No Response" in the Home app
+        characteristic.updateValue(new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE));
+        faulted.add(characteristic);
+      }
+    }
+  };
+  show();
+  const subscriptions = [sensor.onConnectedChanged.subscribe(show), sensor.onSourceStateChanged.subscribe(show), sensor.onPropertyChanged.subscribe(show)];
+  return new Disposable(() => subscriptions.forEach((subscription) => subscription.dispose()));
+}
+
+export async function writeSensor(logger: LoggerService, sensor: SensorLike, property: string, value: unknown): Promise<void> {
+  try {
+    await sensor.updateValue(property, value);
+  } catch (error) {
+    // a plain error makes hap log its stack, the status alone shows "No Response" in the Home app
+    logger.warn(`Could not set ${property} on ${sensor.displayName}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
   }
 }
 
@@ -221,6 +258,14 @@ export function isValveControl(obj: any): obj is ValveControlLike {
 
 export function isWaterHeaterControl(obj: any): obj is WaterHeaterControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.WaterHeater;
+}
+
+export function liveViewBlocked(cameraDevice: CameraDevice): boolean {
+  return cameraDevice.disabled || cameraDevice.privacy.enabled;
+}
+
+export function pausesRecording(privacy: CameraPrivacy): boolean {
+  return privacy.enabled && privacy.pauseRecording;
 }
 
 export async function PromiseTimeout<T>(promise: Promise<T> | (() => Promise<T>), ms: number, cleanup?: () => void, errorMessage?: string): Promise<T> {

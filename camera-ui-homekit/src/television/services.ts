@@ -2,7 +2,7 @@ import { MediaPlayerCapability, MediaPlayerCommand, MediaPlayerProperty, MediaPl
 
 import { propertySpec } from '../bridge/sensorAccessory.js';
 import { Characteristic, Perms, Service } from '../hap.js';
-import { generateValidAccessoryName } from '../utils/utils.js';
+import { followReachability, generateValidAccessoryName, writeSensor } from '../utils/utils.js';
 
 import type { Disposable, LoggerService, MediaPlayerControlLike, SensorPropertyChoice } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
@@ -54,7 +54,7 @@ export class TelevisionServices {
     private name: string,
     inputSettings: TelevisionInputs,
     private saveInputs: (inputs: TelevisionInputs) => void,
-    logger: LoggerService,
+    private logger: LoggerService,
   ) {
     this.inputSettings = { ...inputSettings };
     this.television = accessory.addService(Service.Television, name);
@@ -66,7 +66,7 @@ export class TelevisionServices {
     this.activePerms = active.props.perms;
     active
       .onSet(async (value: CharacteristicValue) => {
-        await player.updateValue(MediaPlayerProperty.On, value === Characteristic.Active.ACTIVE);
+        await writeSensor(logger, player, MediaPlayerProperty.On, value === Characteristic.Active.ACTIVE);
       })
       .on('change', (change) => {
         if (change.oldValue !== change.newValue) {
@@ -76,12 +76,12 @@ export class TelevisionServices {
 
     this.television.getCharacteristic(Characteristic.ActiveIdentifier).onSet(async (identifier: CharacteristicValue) => {
       const source = this.sources.find((choice) => this.inputOf(choice).id === Number(identifier));
-      if (source) await player.updateValue(MediaPlayerProperty.Source, source.value);
+      if (source) await writeSensor(logger, player, MediaPlayerProperty.Source, source.value);
     });
 
     this.television.getCharacteristic(Characteristic.RemoteKey).onSet(async (key: CharacteristicValue) => {
       const command = this.remoteCommand(Number(key));
-      if (command) await player.updateValue(MediaPlayerProperty.Command, command);
+      if (command) await writeSensor(logger, player, MediaPlayerProperty.Command, command);
     });
 
     const target = this.television.getCharacteristic(Characteristic.TargetMediaState);
@@ -89,7 +89,7 @@ export class TelevisionServices {
     target.onSet(async (value: CharacteristicValue) => {
       const command = TARGET_COMMANDS[Number(value)];
       if (this.offers(command)) {
-        await player.updateValue(MediaPlayerProperty.Command, command);
+        await writeSensor(logger, player, MediaPlayerProperty.Command, command);
         return;
       }
       // hap stores the written value after this returns
@@ -102,6 +102,7 @@ export class TelevisionServices {
       player.onPropertyChanged.subscribe(() => this.show()),
       player.onCapabilitiesChanged.subscribe(() => this.layout()),
       player.onPropertySpecsChanged.subscribe(() => this.layout()),
+      followReachability(player, () => (this.speaker ? [this.television, this.speaker] : [this.television])),
     ];
   }
 
@@ -204,7 +205,7 @@ export class TelevisionServices {
     const muted = speaker.getCharacteristic(Characteristic.Mute);
     if (mute) {
       muted.onSet(async (value: CharacteristicValue) => {
-        await this.player.updateValue(MediaPlayerProperty.Muted, Boolean(value));
+        await writeSensor(this.logger, this.player, MediaPlayerProperty.Muted, Boolean(value));
       });
     } else {
       muted.setProps({ perms: [Perms.NOTIFY, Perms.PAIRED_READ] });
@@ -213,12 +214,12 @@ export class TelevisionServices {
     speaker.updateCharacteristic(Characteristic.VolumeControlType, volume ? Characteristic.VolumeControlType.ABSOLUTE : Characteristic.VolumeControlType.NONE);
     if (volume) {
       speaker.getCharacteristic(Characteristic.Volume).onSet(async (value: CharacteristicValue) => {
-        await this.player.updateValue(MediaPlayerProperty.Volume, value);
+        await writeSensor(this.logger, this.player, MediaPlayerProperty.Volume, value);
       });
       speaker.getCharacteristic(Characteristic.VolumeSelector).onSet(async (direction: CharacteristicValue) => {
         const step = direction === Characteristic.VolumeSelector.INCREMENT ? VOLUME_STEP : -VOLUME_STEP;
         const current = this.player.getValue(MediaPlayerProperty.Volume) ?? 0;
-        await this.player.updateValue(MediaPlayerProperty.Volume, Math.min(100, Math.max(0, current + step)));
+        await writeSensor(this.logger, this.player, MediaPlayerProperty.Volume, Math.min(100, Math.max(0, current + step)));
       });
     }
 

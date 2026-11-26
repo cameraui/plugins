@@ -74,6 +74,7 @@ import {
 import { Categories, Characteristic, ColorUtils, Perms, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
 import {
+  followReachability,
   generateValidAccessoryName,
   isAirPurifierControl,
   isBatteryInfo,
@@ -85,6 +86,7 @@ import {
   isVacuumControl,
   isValveControl,
   isWaterHeaterControl,
+  writeSensor,
 } from '../utils/utils.js';
 
 import type {
@@ -741,39 +743,18 @@ export function addSensorServices(
   relayout: () => void,
   unitSystem: UnitSystem,
 ): SensorServiceBinding | undefined {
-  if (isLightControl(sensor)) {
-    return bindLightService(accessory, sensor, name, subtype, logger);
+  const binding = bindSensorServices(accessory, sensor, name, subtype, logger, relayout, unitSystem);
+  if (!binding) {
+    return undefined;
   }
-  if (isBatteryInfo(sensor)) {
-    return bindBatteryService(accessory, sensor, name, subtype, logger);
-  }
-  if (isCoverControl(sensor)) {
-    return bindCoverService(accessory, sensor, name, subtype, logger, relayout);
-  }
-  if (isThermostatControl(sensor)) {
-    return bindThermostatService(accessory, sensor, name, subtype, logger, unitSystem);
-  }
-  if (isValveControl(sensor)) {
-    return bindValveService(accessory, sensor, name, subtype, logger, relayout);
-  }
-  if (isHumidifierControl(sensor)) {
-    return bindHumidifierService(accessory, sensor, name, subtype, logger, relayout);
-  }
-  if (isAirPurifierControl(sensor)) {
-    return bindAirPurifierService(accessory, sensor, name, subtype, logger, relayout);
-  }
-  if (isWaterHeaterControl(sensor)) {
-    return bindWaterHeaterService(accessory, sensor, name, subtype, logger, unitSystem);
-  }
-  if (isVacuumControl(sensor) || isLawnMowerControl(sensor)) {
-    return bindRobotService(accessory, sensor, name, subtype, logger);
-  }
-
-  const spec = serviceSpec(sensor);
-  if (spec === DISPLAY) {
-    return bindDisplayServices(accessory, sensor, name, subtype, logger, relayout);
-  }
-  return typeof spec === 'object' ? bindConfiguredService(accessory, sensor, name, subtype, spec, logger) : undefined;
+  const reachability = followReachability(sensor, () => binding.services);
+  return {
+    services: binding.services,
+    dispose: () => {
+      reachability.dispose();
+      binding.dispose();
+    },
+  };
 }
 
 export function displayUnits(unitSystem: UnitSystem): number {
@@ -828,7 +809,7 @@ export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone
         valves
           .filter((valve) => valve.getValue(ValveProperty.TargetState) !== ValveState.Closed)
           .map(async (valve) => {
-            await valve.updateValue(ValveProperty.TargetState, ValveState.Closed);
+            await writeSensor(logger, valve, ValveProperty.TargetState, ValveState.Closed);
           }),
       );
     })
@@ -849,6 +830,50 @@ export function bindIrrigationSystem(accessory: Accessory, zones: IrrigationZone
       service.removeAllListeners();
     },
   };
+}
+
+function bindSensorServices(
+  accessory: Accessory,
+  sensor: SensorLike,
+  name: string,
+  subtype: string | undefined,
+  logger: LoggerService,
+  relayout: () => void,
+  unitSystem: UnitSystem,
+): SensorServiceBinding | undefined {
+  if (isLightControl(sensor)) {
+    return bindLightService(accessory, sensor, name, subtype, logger);
+  }
+  if (isBatteryInfo(sensor)) {
+    return bindBatteryService(accessory, sensor, name, subtype, logger);
+  }
+  if (isCoverControl(sensor)) {
+    return bindCoverService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isThermostatControl(sensor)) {
+    return bindThermostatService(accessory, sensor, name, subtype, logger, unitSystem);
+  }
+  if (isValveControl(sensor)) {
+    return bindValveService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isHumidifierControl(sensor)) {
+    return bindHumidifierService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isAirPurifierControl(sensor)) {
+    return bindAirPurifierService(accessory, sensor, name, subtype, logger, relayout);
+  }
+  if (isWaterHeaterControl(sensor)) {
+    return bindWaterHeaterService(accessory, sensor, name, subtype, logger, unitSystem);
+  }
+  if (isVacuumControl(sensor) || isLawnMowerControl(sensor)) {
+    return bindRobotService(accessory, sensor, name, subtype, logger);
+  }
+
+  const spec = serviceSpec(sensor);
+  if (spec === DISPLAY) {
+    return bindDisplayServices(accessory, sensor, name, subtype, logger, relayout);
+  }
+  return typeof spec === 'object' ? bindConfiguredService(accessory, sensor, name, subtype, spec, logger) : undefined;
 }
 
 function serviceSpec(sensor: SensorLike): SensorService {
@@ -886,7 +911,7 @@ function bindConfiguredService(
 
     if (binding.writable) {
       char.onSet(async (value: CharacteristicValue) => {
-        await sensor.updateValue(binding.property, binding.fromHAP ? binding.fromHAP(value) : value);
+        await writeSensor(logger, sensor, binding.property, binding.fromHAP ? binding.fromHAP(value) : value);
       });
     }
 
@@ -969,8 +994,8 @@ function narrowProps(char: Characteristic, base: CommandProps, spec: SensorPrope
   });
 }
 
-// a button names the presses it offers, HomeKit then lists only those for automations
 function narrowEvents(char: Characteristic, base: CommandProps, trigger: TriggerBinding, spec: SensorPropertySpec | undefined): void {
+  // a button names the presses it offers, HomeKit then lists only those for automations
   const events = spec?.values && Object.values(spec.values).flatMap((value) => trigger.toEvent(value) ?? []);
   char.setProps({ validValues: events?.length ? events : (base.validValues ?? null) });
 }
@@ -994,7 +1019,7 @@ function bindDisplayServices(
       .getCharacteristic(Characteristic.On)
       .onSet(async (on: CharacteristicValue) => {
         // an empty message clears the preset too
-        await sensor.updateValue(on ? DisplayProperty.Preset : DisplayProperty.Message, on ? preset.value : '');
+        await writeSensor(logger, sensor, on ? DisplayProperty.Preset : DisplayProperty.Message, on ? preset.value : '');
       })
       .on('change', (change) => {
         if (change.oldValue !== change.newValue) {
@@ -1064,7 +1089,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
     service
       .getCharacteristic(Characteristic.Brightness)
       .onSet(async (value: CharacteristicValue) => {
-        await sensor.updateValue(LightProperty.Brightness, value);
+        await writeSensor(logger, sensor, LightProperty.Brightness, value);
       })
       .on('change', (change) => {
         if (change.oldValue !== change.newValue) {
@@ -1083,7 +1108,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
 
     logger.debug(`Adding color temperature characteristic to light: ${displayName}`);
     const char = service.addCharacteristic(Characteristic.ColorTemperature).onSet(async (value: CharacteristicValue) => {
-      await sensor.updateValue(LightProperty.ColorTemperature, toKelvin(Number(value), sensor.propertySpecs[LightProperty.ColorTemperature]));
+      await writeSensor(logger, sensor, LightProperty.ColorTemperature, toKelvin(Number(value), sensor.propertySpecs[LightProperty.ColorTemperature]));
     });
     setMiredRange(char, sensor.propertySpecs[LightProperty.ColorTemperature], sensor.getValue(LightProperty.ColorTemperature) ?? 2700);
     showColor();
@@ -1109,7 +1134,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
     const color = { ...part };
     const done = new Promise<void>((resolve) => setTimeout(resolve, COLOR_WRITE_WINDOW)).then(async () => {
       colorWrite = undefined;
-      await sensor.updateValue(LightProperty.Color, { hue: 0, saturation: 0, ...sensor.getValue(LightProperty.Color), ...color });
+      await writeSensor(logger, sensor, LightProperty.Color, { hue: 0, saturation: 0, ...sensor.getValue(LightProperty.Color), ...color });
     });
     colorWrite = { color, done };
     return done;
@@ -1131,7 +1156,7 @@ function bindLightService(accessory: Accessory, sensor: LightControlLike, displa
   service
     .getCharacteristic(Characteristic.On)
     .onSet(async (value: CharacteristicValue) => {
-      await sensor.updateValue(LightProperty.On, value);
+      await writeSensor(logger, sensor, LightProperty.On, value);
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1261,13 +1286,13 @@ function bindCoverService(
     if (tilts && capabilities.includes(CoverCapability.Tilt) && !service.testCharacteristic(Characteristic.TargetHorizontalTiltAngle)) {
       service.addCharacteristic(Characteristic.CurrentHorizontalTiltAngle);
       service.addCharacteristic(Characteristic.TargetHorizontalTiltAngle).onSet(async (angle: CharacteristicValue) => {
-        await sensor.updateValue(CoverProperty.TargetTilt, Math.round(((Number(angle) + 90) / 180) * 100));
+        await writeSensor(logger, sensor, CoverProperty.TargetTilt, Math.round(((Number(angle) + 90) / 180) * 100));
       });
     }
 
     if (capabilities.includes(CoverCapability.Stop) && !service.testCharacteristic(Characteristic.HoldPosition)) {
       service.addCharacteristic(Characteristic.HoldPosition).onSet(async (hold: CharacteristicValue) => {
-        if (hold) await sensor.updateValue(CoverProperty.Stop, true);
+        if (hold) await writeSensor(logger, sensor, CoverProperty.Stop, true);
       });
     }
 
@@ -1277,9 +1302,9 @@ function bindCoverService(
   target
     .onSet(async (position: CharacteristicValue) => {
       if (positioned()) {
-        await sensor.updateValue(CoverProperty.TargetPosition, position);
+        await writeSensor(logger, sensor, CoverProperty.TargetPosition, position);
       } else {
-        await sensor.updateValue(CoverProperty.TargetState, Number(position) >= 50 ? CoverState.Open : CoverState.Closed);
+        await writeSensor(logger, sensor, CoverProperty.TargetState, Number(position) >= 50 ? CoverState.Open : CoverState.Closed);
       }
     })
     .on('change', (change) => {
@@ -1337,7 +1362,7 @@ function bindThermostatService(
 
   const bindTarget = ([characteristic, property]: ThermostatTarget): void => {
     service.getCharacteristic(characteristic).onSet(async (temperature: CharacteristicValue) => {
-      await sensor.updateValue(property, temperature);
+      await writeSensor(logger, sensor, property, temperature);
     });
   };
 
@@ -1389,7 +1414,7 @@ function bindThermostatService(
 
   targetMode
     .onSet(async (homeMode: CharacteristicValue) => {
-      await sensor.updateValue(ThermostatProperty.Mode, thermostatMode(Number(homeMode), sensor.propertySpecs[ThermostatProperty.Mode]));
+      await writeSensor(logger, sensor, ThermostatProperty.Mode, thermostatMode(Number(homeMode), sensor.propertySpecs[ThermostatProperty.Mode]));
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1421,11 +1446,8 @@ function thermostatMode(homeMode: number, spec: SensorPropertySpec | undefined):
 }
 
 function bindDisplayUnits(service: Service, unitSystem: UnitSystem): void {
-  // Home cannot change the unit, it follows the camera.ui setting
-  service
-    .getCharacteristic(Characteristic.TemperatureDisplayUnits)
-    .setProps({ perms: [Perms.NOTIFY, Perms.PAIRED_READ] })
-    .updateValue(displayUnits(unitSystem));
+  // stays writable, iOS refused target temperatures when it was read-only; a write only sets the device display unit
+  service.getCharacteristic(Characteristic.TemperatureDisplayUnits).updateValue(displayUnits(unitSystem));
 }
 
 function isValveOpen(sensor: ValveControlLike): boolean {
@@ -1499,7 +1521,7 @@ function bindValveService(
     if (capabilities.includes(ValveCapability.Duration) && !service.testCharacteristic(Characteristic.SetDuration)) {
       service.addCharacteristic(Characteristic.RemainingDuration);
       service.addCharacteristic(Characteristic.SetDuration).onSet(async (seconds: CharacteristicValue) => {
-        await sensor.updateValue(ValveProperty.Duration, seconds);
+        await writeSensor(logger, sensor, ValveProperty.Duration, seconds);
       });
     }
     narrow(sensor.propertySpecs);
@@ -1508,7 +1530,7 @@ function bindValveService(
 
   active
     .onSet(async (value: CharacteristicValue) => {
-      await sensor.updateValue(ValveProperty.TargetState, value === Characteristic.Active.ACTIVE ? ValveState.Open : ValveState.Closed);
+      await writeSensor(logger, sensor, ValveProperty.TargetState, value === Characteristic.Active.ACTIVE ? ValveState.Open : ValveState.Closed);
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1585,7 +1607,7 @@ function bindHumidifierService(
 
   active
     .onSet(async (value: CharacteristicValue) => {
-      await sensor.updateValue(HumidifierProperty.On, value === Characteristic.Active.ACTIVE);
+      await writeSensor(logger, sensor, HumidifierProperty.On, value === Characteristic.Active.ACTIVE);
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1594,7 +1616,7 @@ function bindHumidifierService(
     });
 
   threshold.onSet(async (value: CharacteristicValue) => {
-    await sensor.updateValue(HumidifierProperty.TargetHumidity, value);
+    await writeSensor(logger, sensor, HumidifierProperty.TargetHumidity, value);
   });
 
   narrow(sensor.propertySpecs);
@@ -1693,12 +1715,12 @@ function bindAirPurifierService(
     });
     if (capabilities.includes(AirPurifierCapability.Speed) && !service.testCharacteristic(Characteristic.RotationSpeed)) {
       service.addCharacteristic(Characteristic.RotationSpeed).onSet(async (speed: CharacteristicValue) => {
-        await sensor.updateValue(AirPurifierProperty.Speed, speed);
+        await writeSensor(logger, sensor, AirPurifierProperty.Speed, speed);
       });
     }
     if (capabilities.includes(AirPurifierCapability.ChildLock) && !service.testCharacteristic(Characteristic.LockPhysicalControls)) {
       service.addCharacteristic(Characteristic.LockPhysicalControls).onSet(async (lock: CharacteristicValue) => {
-        await sensor.updateValue(AirPurifierProperty.ChildLock, lock === Characteristic.LockPhysicalControls.CONTROL_LOCK_ENABLED);
+        await writeSensor(logger, sensor, AirPurifierProperty.ChildLock, lock === Characteristic.LockPhysicalControls.CONTROL_LOCK_ENABLED);
       });
     }
     narrow(sensor.propertySpecs);
@@ -1707,7 +1729,7 @@ function bindAirPurifierService(
 
   active
     .onSet(async (value: CharacteristicValue) => {
-      await sensor.updateValue(AirPurifierProperty.On, value === Characteristic.Active.ACTIVE);
+      await writeSensor(logger, sensor, AirPurifierProperty.On, value === Characteristic.Active.ACTIVE);
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1716,7 +1738,7 @@ function bindAirPurifierService(
     });
 
   targetState.onSet(async (value: CharacteristicValue) => {
-    if (offered(AirPurifierCapability.Auto)) await sensor.updateValue(AirPurifierProperty.Auto, value === Characteristic.TargetAirPurifierState.AUTO);
+    if (offered(AirPurifierCapability.Auto)) await writeSensor(logger, sensor, AirPurifierProperty.Auto, value === Characteristic.TargetAirPurifierState.AUTO);
   });
 
   offer(sensor.capabilities);
@@ -1808,7 +1830,7 @@ function bindWaterHeaterService(
       const on = value === Characteristic.Active.ACTIVE;
       if (on === running()) return;
       const mode = on ? resumeMode(sensor) : WaterHeaterMode.Off;
-      if (mode) await sensor.updateValue(WaterHeaterProperty.Mode, mode);
+      if (mode) await writeSensor(logger, sensor, WaterHeaterProperty.Mode, mode);
     })
     .on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -1817,7 +1839,7 @@ function bindWaterHeaterService(
     });
 
   threshold.onSet(async (value: CharacteristicValue) => {
-    await sensor.updateValue(WaterHeaterProperty.TargetTemperature, value);
+    await writeSensor(logger, sensor, WaterHeaterProperty.TargetTemperature, value);
   });
 
   bindDisplayUnits(service, unitSystem);
@@ -1858,7 +1880,7 @@ function bindRobotService(accessory: Accessory, sensor: RobotControlLike, name: 
   on.onSet(async (value: CharacteristicValue) => {
     const command = robotCommand(sensor, sensor.propertySpecs, Boolean(value));
     if (command) {
-      await sensor.updateValue(VacuumProperty.Command, command);
+      await writeSensor(logger, sensor, VacuumProperty.Command, command);
       return;
     }
     // hap stores the written value after this returns

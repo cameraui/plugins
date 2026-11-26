@@ -28,6 +28,10 @@ export * from '@homebridge/hap-nodejs/dist/lib/Service.js';
 
 export * from '@homebridge/hap-nodejs/dist/lib/util/color-utils.js';
 
+export * from '@homebridge/hap-nodejs/dist/lib/util/hapStatusError.js';
+
+export { HAPStatus } from '@homebridge/hap-nodejs/dist/lib/HAPServer.js';
+
 export type * from '@homebridge/hap-nodejs/dist/types.js';
 
 export * from '@homebridge/hap-nodejs/dist/lib/model/HAPStorage.js';

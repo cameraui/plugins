@@ -28,7 +28,7 @@ import {
 import { advertiserOf, audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
 import * as mac from '../utils/mac.js';
 import { captureSnapshot } from '../utils/placeholder.js';
-import { filterBindAddresses, followInstance, generateValidAccessoryName, publishedName, shownName, Subscribed } from '../utils/utils.js';
+import { filterBindAddresses, followInstance, generateValidAccessoryName, pausesRecording, publishedName, shownName, Subscribed } from '../utils/utils.js';
 import { CmafRecordingDelegate } from './cmafRecordingDelegate.js';
 import { MultiTierRtpDelegate } from './multiTierRtpDelegate.js';
 import { RecordingDelegate } from './recordingDelegate.js';
@@ -44,7 +44,6 @@ import type { RecordingAudio } from './recordingSession.js';
 import type { SecureVideoCodec } from './sframeRtp.js';
 
 const PROBE_TIMEOUT = 5000;
-const SECURE_VIDEO_CMAF_ENABLED = false as boolean;
 const SECURE_VIDEO_AUDIO_TIER = {
   identifier: 1,
   targetAverageBitrate: 24000,
@@ -88,10 +87,6 @@ export class CameraAccessory extends Subscribed {
   private publishedExternalAccessories: Map<MacAddress, Accessory>;
   private accessoryPort: number | undefined;
 
-  private get advertiser(): MDNSAdvertiser {
-    return advertiserOf(this.cameraStorage.values.advertiser);
-  }
-
   constructor(platform: HomeKit, cameraDevice: CameraDevice) {
     super();
 
@@ -116,8 +111,19 @@ export class CameraAccessory extends Subscribed {
     });
 
     this.cameraDevice.onPropertyChange('disabled').subscribe(() => {
-      this.streamingDelegate?.stopAllSessions();
+      this.stopLiveView();
+      this.showCameraOff();
       this.recordingDelegate?.refreshPrebuffer();
+    });
+
+    this.cameraDevice.onPropertyChange('privacy').subscribe(({ oldData, newData }) => {
+      if (oldData.enabled !== newData.enabled) {
+        this.stopLiveView();
+      }
+      if (pausesRecording(oldData) !== pausesRecording(newData)) {
+        this.showCameraOff();
+        this.recordingDelegate?.refreshPrebuffer();
+      }
     });
 
     this.cameraDevice.onPropertyChange('sources').subscribe(() => {
@@ -147,6 +153,10 @@ export class CameraAccessory extends Subscribed {
     // a publish still running would leave its accessory on the network
     await this.publishing;
     await this.stopAccessory(destroy);
+  }
+
+  private get advertiser(): MDNSAdvertiser {
+    return advertiserOf(this.cameraStorage.values.advertiser);
   }
 
   private async stopAccessory(destroy?: boolean): Promise<void> {
@@ -349,7 +359,7 @@ export class CameraAccessory extends Subscribed {
     );
 
     this.cameraServices = new CameraServices(this.accessory, this.cameraDevice, this.attachedSensors.values());
-    const cmafAudio = this.secureVideoCodec === 'hevc' && SECURE_VIDEO_CMAF_ENABLED ? SECURE_VIDEO_CMAF_AUDIO : undefined;
+    const cmafAudio = this.secureVideoCodec === 'hevc' && this.cameraStorage.values.directUpload ? SECURE_VIDEO_CMAF_AUDIO : undefined;
     this.recordingDelegate = new RecordingDelegate(this, this.accessory, this.cameraDevice, cmafAudio);
 
     // HKSV3 remote (WebRTC) is HEVC only and the classic path H.264 only, so the main stream codec picks the path
@@ -362,6 +372,22 @@ export class CameraAccessory extends Subscribed {
       this.controller = new CameraController(this.createControllerOptions());
       this.accessory.configureController(this.controller);
     }
+    this.showCameraOff();
+  }
+
+  private showCameraOff(): void {
+    const off = this.cameraDevice.disabled || pausesRecording(this.cameraDevice.privacy);
+    const value = off ? Characteristic.ManuallyDisabled.DISABLED : Characteristic.ManuallyDisabled.ENABLED;
+    for (const service of [Service.CameraOperatingMode, Service.CameraGlobalOperatingMode]) {
+      this.accessory?.getService(service)?.updateCharacteristic(Characteristic.ManuallyDisabled, value);
+    }
+  }
+
+  private stopLiveView(): void {
+    this.streamingDelegate?.stopAllSessions();
+    this.multiTierRtp?.stopAll();
+    const controller = this.secureVideoController;
+    controller?.activeWebRTCSessions.forEach((sessionIdentifier) => controller.endWebRTCSession(sessionIdentifier));
   }
 
   private createCameraStorage(): DeviceStorage<CameraStorageValues> {
@@ -429,6 +455,20 @@ export class CameraAccessory extends Subscribed {
         store: true,
         onSet: async (state: boolean) => {
           this.cameraLogger.log('Allow transcoding for mobile data:', state);
+        },
+      },
+      {
+        type: 'boolean',
+        key: 'directUpload',
+        title: 'Upload recordings directly',
+        description: 'The plugin uploads HomeKit Secure Video recordings to iCloud itself instead of the home hub. HEVC cameras only.',
+        group: 'Secure Video',
+        condition: { key: 'forceLegacyPath', value: false },
+        defaultValue: false,
+        store: true,
+        onSet: async (state: boolean) => {
+          this.cameraLogger.log('Upload recordings directly:', state);
+          await this.republishAccessory();
         },
       },
       {
@@ -632,11 +672,10 @@ export class CameraAccessory extends Subscribed {
 
     const codec = this.secureVideoCodec;
     this.multiTierRtp = new MultiTierRtpDelegate(this, this.cameraDevice, { codec, videoTiers, audioTier: SECURE_VIDEO_AUDIO_TIER, videoPayloadType, audioPayloadType });
-    const remoteActive = (): boolean => !this.cameraDevice.disabled && (this.secureVideoController?.homeKitCameraActive ?? true);
-    this.webrtc = new WebRtcSessions(this, this.cameraDevice, videoTiers, remoteActive);
+    this.webrtc = new WebRtcSessions(this, this.cameraDevice, videoTiers);
 
     const sensorUUID = uuid.generate(`${this.cameraDevice.id}-sensor`);
-    const cmafDelegate = SECURE_VIDEO_CMAF_ENABLED ? new CmafRecordingDelegate(this.cameraDevice, recordingDelegate) : undefined;
+    const cmafDelegate = this.cameraStorage.values.directUpload ? new CmafRecordingDelegate(this.cameraDevice, recordingDelegate) : undefined;
 
     const controller = new SecureVideoController({
       sensor: {

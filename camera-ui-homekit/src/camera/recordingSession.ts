@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { fragmentDuration, normalizeFragmentTfdt, ntpToMilliseconds, prependProducerReferenceTime, trackTimings } from '../utils/fmp4.js';
+import { pausesRecording } from '../utils/utils.js';
 
 import type { CameraDevice, Fmp4Session, Fmp4VideoInfo, LoggerService } from '@camera.ui/sdk';
 import type { CameraRecordingConfiguration } from '../hap.js';
@@ -255,7 +256,7 @@ export class RecordingSession extends EventEmitter {
         return;
       }
 
-      if (this.cameraDevice.disabled || !this.cameraDevice.connected) {
+      if (this.cameraDevice.disabled || pausesRecording(this.cameraDevice.privacy) || !this.cameraDevice.connected) {
         this.logger.debug(this.logPrefix, 'Camera unavailable, prebuffer deferred');
         this.deferred = true;
         return;
@@ -291,6 +292,9 @@ export class RecordingSession extends EventEmitter {
   }
 
   private async acquireSession(): Promise<Fmp4Session> {
+    if (this.cameraDevice.disabled || pausesRecording(this.cameraDevice.privacy)) {
+      throw new Error('Recording is paused for this camera');
+    }
     if (this.keepsConnection()) {
       if (!this.session) {
         throw new Error('FMP4 session unavailable');

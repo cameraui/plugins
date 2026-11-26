@@ -39,6 +39,7 @@ export interface CameraStorageValues {
   useHardwareAcceleration: boolean;
   useHardwareAccelerationForRecording: boolean;
   forceLegacyPath: boolean;
+  directUpload: boolean;
   allowTranscodingForMobileData: boolean;
   alwaysTranscode: boolean;
   streamAsRequested: boolean;

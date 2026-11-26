@@ -15,7 +15,7 @@ import {
 
 import { audioPayloadType as AUDIO_PAYLOAD_TYPE, secureVideoMaxRemoteSessions, videoPayloadType as VIDEO_PAYLOAD_TYPE } from '../constants.js';
 import { createReceiverStats, recordReceiverReport, recordRtpPacket, summarizeReceiverStats } from '../utils/rtp-stats.js';
-import { filterBindAddresses, forcesTranscode, getDurationSeconds, heightForAspectRatio } from '../utils/utils.js';
+import { filterBindAddresses, forcesTranscode, getDurationSeconds, heightForAspectRatio, liveViewBlocked } from '../utils/utils.js';
 import { SecureVideoSFrame } from './sframe.js';
 import { HevcAccessUnitAssembler, isHevcKeyframe, SFrameRtpPacketizer } from './sframeRtp.js';
 import { Talkback } from './talkback.js';
@@ -106,14 +106,13 @@ export class WebRtcSessions implements WebRTCStreamingDelegate {
     private cameraAccessory: CameraAccessory,
     private cameraDevice: CameraDevice,
     private videoTiers: SecureVideoVideoTier[],
-    private isActive: () => boolean,
   ) {
     this.cameraLogger = cameraDevice.logger;
   }
 
   public async handleSolicitOffer(request: WebRTCSolicitOfferRequest): Promise<WebRTCOffer> {
-    if (this.sessions.size >= secureVideoMaxRemoteSessions || !this.isActive()) {
-      throw new Error('WebRTC solicit rejected (session limit or inactive)');
+    if (this.sessions.size >= secureVideoMaxRemoteSessions) {
+      throw new Error('WebRTC solicit rejected (session limit)');
     }
 
     this.cameraLogger.debug('[WebRTC] Preparing stream...');
@@ -270,6 +269,10 @@ export class WebRtcSessions implements WebRTCStreamingDelegate {
     for (const id of [...this.sessions.keys()]) {
       this.handleEndSession(id);
     }
+  }
+
+  public privacyModeActive(): boolean {
+    return liveViewBlocked(this.cameraDevice);
   }
 
   private selectRemoteLayers(): VideoLayerSpec[] {
