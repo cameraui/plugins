@@ -40,12 +40,12 @@ class WyzeSwitch(SwitchControl):
         self._turn_off = turn_off
 
     async def setOn(self) -> None:
-        if await run(self._logger, f"turn on {self.name}", self._turn_on):
-            await super().setOn()
+        await run(self._logger, f"turn on {self.name}", self._turn_on)
+        await super().setOn()
 
     async def setOff(self) -> None:
-        if await run(self._logger, f"turn off {self.name}", self._turn_off):
-            await super().setOff()
+        await run(self._logger, f"turn off {self.name}", self._turn_off)
+        await super().setOff()
 
     async def sync(self, camera: WyzeCamera) -> None:
         value = self._read(camera)
@@ -63,12 +63,12 @@ class WyzeSiren(SirenControl):
         self._logger = logger
 
     async def setActive(self) -> None:
-        if await run(self._logger, "turn on the siren", lambda: self._service.siren_on(self._camera)):
-            await super().setActive()
+        await run(self._logger, "turn on the siren", lambda: self._service.siren_on(self._camera))
+        await super().setActive()
 
     async def setInactive(self) -> None:
-        if await run(self._logger, "turn off the siren", lambda: self._service.siren_off(self._camera)):
-            await super().setInactive()
+        await run(self._logger, "turn off the siren", lambda: self._service.siren_off(self._camera))
+        await super().setInactive()
 
     async def sync(self, camera: WyzeCamera) -> None:
         if camera.siren:
@@ -85,12 +85,12 @@ class WyzeLight(LightControl):
         self._logger = logger
 
     async def setOn(self) -> None:
-        if await run(self._logger, "turn on the light", lambda: self._service.floodlight_on(self._camera)):
-            await super().setOn()
+        await run(self._logger, "turn on the light", lambda: self._service.floodlight_on(self._camera))
+        await super().setOn()
 
     async def setOff(self) -> None:
-        if await run(self._logger, "turn off the light", lambda: self._service.floodlight_off(self._camera)):
-            await super().setOff()
+        await run(self._logger, "turn off the light", lambda: self._service.floodlight_off(self._camera))
+        await super().setOff()
 
     async def sync(self, camera: WyzeCamera) -> None:
         if camera.floodlight:
@@ -110,10 +110,8 @@ class WyzeGarage(GarageControl):
         # the opener only toggles, a trigger for the state the door is in would move it back
         if value not in (GarageState.Open, GarageState.Closed) or value == self.currentState:
             return
-        if await run(
-            self._logger, "move the garage door", lambda: self._service.garage_door_open(self._camera)
-        ):
-            await super().setTargetState(value)
+        await run(self._logger, "move the garage door", lambda: self._service.garage_door_open(self._camera))
+        await super().setTargetState(value)
 
     async def sync(self, camera: WyzeCamera) -> None:
         await super().setTargetState(GarageState.Open if camera.garage else GarageState.Closed)
@@ -169,10 +167,9 @@ def object_detections(event: Event | None) -> list[TrackedDetection]:
     return [{"label": label, "confidence": 1.0, "box": FULL_FRAME} for label in labels]
 
 
-async def run(logger: LoggerService, action: str, command: Command) -> bool:
+async def run(logger: LoggerService, action: str, command: Command) -> None:
     try:
         await command()
-        return True
     except Exception as error:
         logger.warn(f"Could not {action}: {error}")
-        return False
+        raise
