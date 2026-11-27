@@ -158,14 +158,14 @@ export class WebRtcSessions implements WebRTCStreamingDelegate {
     // the relay's mic packets use ssrcs and payload types no SDP announces, werift's router would drop them
     const router = (pc as any).router;
     const routeRtp = router.routeRtp;
-    router.routeRtp = (packet: RtpPacket) => {
+    router.routeRtp = (packet: RtpPacket, dtlsTransport?: unknown) => {
       if (packet.header.payloadType !== VIDEO_PAYLOAD_TYPE && !router.ssrcTable[packet.header.ssrc]) {
         if (!session.closed) {
           session.talkback?.push(packet);
         }
         return;
       }
-      routeRtp(packet);
+      routeRtp(packet, dtlsTransport);
     };
 
     const tag = request.sessionIdentifier.slice(0, 8);
