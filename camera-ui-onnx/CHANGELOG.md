@@ -1,6 +1,6 @@
 ## [1.3.3]
 
-- **Uses much less GPU memory with the CUDA Execution Provider.** Each model's memory pool now grows by what it needs instead of doubling, which saved about 25% of GPU memory on a GTX 1080 and a Tesla P4 with no change in speed.
+- **Uses less GPU memory with the CUDA Execution Provider.** Detection runs as fast as before.
 
 ## [1.3.2]
 
