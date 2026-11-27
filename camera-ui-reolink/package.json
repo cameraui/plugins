@@ -21,13 +21,13 @@
     "update": "updates -M npm,pypi,go,cargo,docker -u"
   },
   "devDependencies": {
-    "@camera.ui/cli": "~0.1.11",
-    "@camera.ui/sdk": "~1.4.12",
+    "@camera.ui/cli": "~0.2.0",
+    "@camera.ui/sdk": "~1.5.0",
     "@types/node": "^26.6.6",
     "cross-env": "^10.1.0",
     "rimraf": "^6.1.4",
     "typescript": "5.9.3",
-    "updates": "^20.0.1"
+    "updates": "^20.0.2"
   },
   "license": "MIT",
   "bugs": {

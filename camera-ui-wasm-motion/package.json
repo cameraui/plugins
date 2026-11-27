@@ -25,12 +25,12 @@
     "as-wasi": "^0.6.0"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.1.11",
-    "@camera.ui/sdk": "^1.4.12",
+    "@camera.ui/cli": "^0.2.0",
+    "@camera.ui/sdk": "^1.5.0",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "26.6.6",
-    "@typescript-eslint/parser": "^8.72.2",
+    "@typescript-eslint/parser": "^8.73.0",
     "assemblyscript": "^0.28.20",
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0",
@@ -42,8 +42,8 @@
     "set-interval-async": "^3.0.6",
     "sharp": "^0.35.5",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.72.2",
-    "updates": "^20.0.1"
+    "typescript-eslint": "^8.73.0",
+    "updates": "^20.0.2"
   },
   "bugs": {
     "url": "https://github.com/cameraui/plugins/issues"
