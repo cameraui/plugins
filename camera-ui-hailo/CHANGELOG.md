@@ -1,3 +1,8 @@
+## [1.4.1]
+
+**Needs camera.ui 2.6.0.**
+- Update dependencies
+
 ## [1.4.0]
 
 **Needs the Hailo driver 4.24.0.** Download the current `cameraui-host.sh`, run `sudo bash cameraui-host.sh hailo` again and reboot.

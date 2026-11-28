@@ -1,6 +1,6 @@
 ## [0.1.0]
 
-**Needs camera.ui 2.5.2.**
+**Needs camera.ui 2.6.0.**
 
 - **First version.** Adds the cameras and doorbells of a UniFi Protect console, with live streams, snapshots, two-way audio, PTZ control with presets, and motion, person, vehicle, animal, license plate, face, audio and doorbell events. Doorbells report fingerprint and NFC access, show messages on their screen and open a connected door lock, their package camera comes as a camera of its own. Cameras get switches for their status light, night vision and chime, and a light level reading.
 - **Protect accessories on the Sensors page.** Sensors, key fobs, keypads, buttons, floodlights, relays, sirens, chimes, speakers and alarm hub inputs can be adopted, each Protect device as one device with its sensors and battery. Key fobs and users who share their location report presence, and the Alarm Manager arms and disarms as a security system.

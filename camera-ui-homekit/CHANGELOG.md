@@ -1,6 +1,6 @@
-## [1.3.9]
+## [1.4.0]
 
-**Needs camera.ui 2.5.2.**
+**Needs camera.ui 2.6.0.**
 
 **After the update, check rooms and automations of sensors that share a device.** The main sensor keeps its room and automations. The other sensors of the device move into its accessory and need them set again.
 

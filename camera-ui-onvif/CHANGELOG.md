@@ -1,5 +1,6 @@
 ## [1.2.11]
 
+**Needs camera.ui 2.6.0.**
 - Cameras that camera.ui itself shares over ONVIF no longer show up among the discovered cameras
 - Cameras that answer ONVIF only after a login can be added. Before, adding them failed with `HTTP error! status: 400`
 - When a camera refuses a request, the log shows the reason the camera gave

@@ -1,6 +1,6 @@
-## [2.1.8]
+## [2.2.0]
 
-**Needs camera.ui 2.5.2.**
+**Needs camera.ui 2.6.0.**
 
 - **Sensors of a Eufy device stay together.** A device with several sensors, a HomeBase with guard mode and siren for example, shows as one device in camera.ui, named like in the Eufy app, an entry or motion sensor with its battery. Sensors you adopted before join their device on the first start after the update.
 - **Eufy robot vacuums can be adopted on the Sensors page**, newer models such as the Clean X10 Pro Omni. camera.ui starts, pauses and docks them, lets them beep to be found and sets the suction level.

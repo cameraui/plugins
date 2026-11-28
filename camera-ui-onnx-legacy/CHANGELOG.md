@@ -1,5 +1,6 @@
 ## [1.3.3]
 
+**Needs camera.ui 2.6.0.**
 - **Uses less GPU memory with the CUDA Execution Provider.** Detection runs as fast as before.
 
 ## [1.3.2]

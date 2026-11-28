@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.5]
+
+**Needs camera.ui 2.6.0.**
+- Update dependencies
+
 ## [1.0.4]
 
 - Update dependencies

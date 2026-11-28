@@ -1,3 +1,8 @@
+## [1.2.9]
+
+**Needs camera.ui 2.6.0.**
+- Update dependencies
+
 ## [1.2.8]
 
 - Shows as incompatible on Alpine and other musl-based Linux systems instead of failing to install (camera.ui 2.5.0 and later)

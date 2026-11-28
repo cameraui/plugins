@@ -1,3 +1,8 @@
+## [1.2.9]
+
+**Needs camera.ui 2.6.0.**
+- Update dependencies
+
 ## [1.2.8]
 
 - Update dependencies

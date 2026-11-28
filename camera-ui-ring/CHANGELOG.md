@@ -1,6 +1,6 @@
-## [1.2.9]
+## [1.3.0]
 
-**Needs camera.ui 2.5.2.**
+**Needs camera.ui 2.6.0.**
 
 - **Ring Alarm, Smart Lighting, chimes and intercoms on the Sensors page.** Each Ring device can be adopted as one device with its sensors and battery: contact, motion, glass break, flood, freeze, smoke and CO sensors, locks, lights, switches, outlets, fans and water valves. The Ring Alarm arms, disarms and sounds its siren, a chime plays its tones and can be snoozed, an intercom rings and opens the door.
 - **The location mode as a security system.** Where Ring offers Home, Away and Disarmed without a Ring Alarm, the mode can be adopted on the Sensors page and switched from camera.ui.

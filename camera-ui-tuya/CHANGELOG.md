@@ -1,5 +1,6 @@
 ## [1.3.1]
 
+**Needs camera.ui 2.6.0.**
 - When Tuya can't be reached at startup, for example while the network is still coming up, the plugin tries again instead of leaving the cameras without a stream until a restart
 
 ## [1.3.0]
