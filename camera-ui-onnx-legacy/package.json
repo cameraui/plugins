@@ -21,7 +21,7 @@
     "update": "updates -M npm,pypi,go,cargo,docker -u && cupdate --cooldown 7 --cooldown-exclude 'camera-ui-*'"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.0",
+    "@camera.ui/cli": "^0.2.1",
     "@camera.ui/sdk": "^1.5.0",
     "cross-env": "^10.1.0"
   },
