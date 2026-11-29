@@ -22,6 +22,7 @@
 - **Cameras with a long name can be paired.** Such a camera never showed up in the Home app.
 - **Home shows No Response for a device that is offline.** While its plugin is stopped, the device can't be reached or, for a camera's own sensor, the camera is offline, its accessory shows No Response instead of the last state. A command the device turns down shows No Response too, and the state stays as it was.
 - **Names in Home keep a leading digit or umlaut.** A sensor named "1st Floor" or "Überdachung" showed up as "st Floor" and "berdachung".
+- **Live view in Home has sound with cameras that send less common audio.** Such a camera stayed silent in Home, camera.ui now converts its audio.
 - **Privacy mode and disabled cameras.** A camera in privacy mode shows the privacy picture in Home instead of its live picture. Secure Video keeps recording unless **Privacy mode pauses recording** is on, which also shows the camera as turned off in Home. A camera disabled in camera.ui shows as turned off too, ends its open live views right away and records nothing.
 - **Smaller fixes.**
   - A camera taken off the plugin right after it was added, or added right after it was taken off, no longer stays behind in Home

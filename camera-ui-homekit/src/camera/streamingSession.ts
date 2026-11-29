@@ -361,7 +361,7 @@ export class StreamingSession {
 
     const source = this.cameraDevice.streamSource;
     // probed and neither audio nor talkback, go2rtc would refuse the session
-    if (source.videoCodec && !source.audioCodecs?.length && !source.backchannelAudioCodec) {
+    if (source.videoCodec && !source.hasAudio && !source.backchannelAudioCodec) {
       return;
     }
 
