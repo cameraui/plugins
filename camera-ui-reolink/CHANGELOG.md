@@ -5,6 +5,7 @@
 - **Ring the Reolink chime from camera.ui.** Each chime paired with a doorbell shows up as a sensor of the doorbell camera. Pick a tone and a volume, and ring it from the camera's Overview or from an automation. See [Controls & states](https://docs.cameraui.com/sensors/controls).
 - **Cameras that report tampering get a tamper sensor.** It shows in the camera's Overview and works in automations. See [Controls & states](https://docs.cameraui.com/sensors/controls).
 - **Cameras that label their video with the wrong format show a picture.** Some models, such as the Argus 4 Pro, mark H.265 video as H.264, so the picture could not be played.
+- **Snapshots work on the first-generation Argus PT.** The camera sends its snapshots in a form that was not read, and the connection dropped.
 - **A siren or spotlight command the camera refuses no longer counts as done.** camera.ui shows the old state again, and an automation stops at that step.
 - Update camera.ui SDK
 
