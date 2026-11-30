@@ -6,6 +6,7 @@ export interface StorageValues {
   host: string;
   username: string;
   password: string;
+  talkbackDirect?: boolean;
 }
 
 export interface ProtectThumbnail {

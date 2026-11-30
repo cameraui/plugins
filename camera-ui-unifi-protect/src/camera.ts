@@ -5,7 +5,7 @@ import { sendRequest } from './console.js';
 import { ProtectDisplay } from './controls.js';
 import { AUDIO_EVENT_TYPE, audioDetections, faceDetections, hasObjectLabels, isObjectEvent, objectDetections, plateDetections } from './detections.js';
 import { ProtectPtz } from './ptz.js';
-import { hasTalkback, ProtectTalkback } from './talkback.js';
+import { ProtectTalkback } from './talkback.js';
 
 import type { CameraConfig, CameraDevice, CameraRole } from '@camera.ui/sdk';
 import type { AuthMethod, Camera, ProtectCameraChannelConfig, ProtectCameraConfig, ProtectResponse, Transport } from 'unifi-protect';
@@ -19,7 +19,7 @@ const PACKAGE_SUFFIX = ':package';
 const STREAM_ROLES: CameraRole[] = ['high-resolution', 'mid-resolution', 'low-resolution'];
 
 export function cameraConfig(config: ProtectCameraConfig, packageCamera: boolean): CameraConfig {
-  const urls = !packageCamera && hasTalkback(config) ? ['cui://', 'cui://talk'] : ['cui://'];
+  const urls = !packageCamera && config.featureFlags.hasSpeaker ? ['cui://', 'cui://talk'] : ['cui://'];
   return {
     name: cameraName(config, packageCamera),
     nativeId: cameraNativeId(config.id, packageCamera),
@@ -85,9 +85,10 @@ export class ProtectCamera {
     private host: string,
     private transport: Transport,
     private readonly lcdPresets: () => LcdPreset[],
+    talkbackDirect: () => boolean,
     private readonly packageCamera: boolean,
   ) {
-    this.talkback = new ProtectTalkback(() => this.camera, device.logger);
+    this.talkback = new ProtectTalkback(() => this.camera, talkbackDirect, device.logger);
   }
 
   public async attach(): Promise<void> {

@@ -77,6 +77,15 @@ export default class UnifiProtectPlugin extends BasePlugin<StorageValues> implem
         store: true,
         onSet: async () => this.reconnectSoon(),
       },
+      {
+        type: 'boolean',
+        key: 'talkbackDirect',
+        title: 'Two-way audio directly to the cameras',
+        description: 'Sends your voice straight to the camera without converting it. camera.ui has to reach the cameras themselves, not only the console.',
+        required: false,
+        defaultValue: false,
+        store: true,
+      },
     ];
   }
 
@@ -204,7 +213,8 @@ export default class UnifiProtectPlugin extends BasePlugin<StorageValues> implem
         return;
       }
       const presets = (): LcdPreset[] => client!.nvr.config.doorbellSettings?.allMessages ?? [];
-      const controller = new ProtectCamera(device, camera, host, client!.transport, presets, isPackageCamera(nativeId));
+      const talkbackDirect = (): boolean => this.storage.values.talkbackDirect ?? false;
+      const controller = new ProtectCamera(device, camera, host, client!.transport, presets, talkbackDirect, isPackageCamera(nativeId));
       this.cameras.set(nativeId, controller);
       await controller.attach();
     } catch (error) {

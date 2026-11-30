@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProtectAuthError, ProtectAuthorizationError, ProtectClient } from 'unifi-protect';
+import { isSignInRefusal, ProtectAuthError, ProtectClient } from 'unifi-protect';
 
 import type { LoggerService } from '@camera.ui/sdk';
 import type { ConnectionTransition, ProtectLogging, ProtectResponse, RawPacket, Transport, TypedEvent } from 'unifi-protect';
@@ -15,6 +15,13 @@ export interface ConsoleHandlers {
 export type HttpMethod = 'GET' | 'POST' | 'PATCH';
 
 const RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
+
+const CONSOLE_REFUSALS = new Set([
+  'AUTHENTICATION_FAILED_NO_INTERNET',
+  'AUTHENTICATION_FAILED_NTP_OUT_OF_SYNC',
+  'AUTHENTICATION_FAILED_REACH_UI_DOMAIN',
+  'AUTHENTICATION_FAILED_DIRECTORY_UNREACHABLE_LDAP',
+]);
 
 export async function sendRequest(transport: Transport, host: string, path: string, method: HttpMethod, payload?: object): Promise<ProtectResponse> {
   const body = method === 'GET' ? {} : { body: JSON.stringify(payload ?? {}), headers: { 'content-type': 'application/json' } };
@@ -63,7 +70,7 @@ export class ProtectConsole {
     } catch (error) {
       if (this.abort.signal.aborted) return;
       if (isLoginError(error)) {
-        this.logger.error(`Login to UniFi Protect at ${this.host} failed: ${error.message}. Check the user and password in the plugin settings.`);
+        this.logger.error(`Login to UniFi Protect at ${this.host} failed: ${error.message}`);
       }
       return error;
     }
@@ -108,5 +115,5 @@ export class ProtectConsole {
 }
 
 function isLoginError(error: unknown): boolean {
-  return error instanceof ProtectAuthError || error instanceof ProtectAuthorizationError;
+  return isSignInRefusal(error) && !(error instanceof ProtectAuthError && CONSOLE_REFUSALS.has(error.signInReason?.code ?? ''));
 }
