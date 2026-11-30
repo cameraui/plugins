@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@seydx/rtsp": "^2.1.12",
-    "unifi-protect": "^5.4.3"
+    "unifi-protect": "^5.7.1"
   },
   "devDependencies": {
     "@camera.ui/cli": "^0.2.2",
