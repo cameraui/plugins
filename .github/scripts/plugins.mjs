@@ -5,10 +5,12 @@ export const NODE = {
   'camera-ui-eufy': 'externals/eufy-sdk',
   'camera-ui-apple-llm': '',
   'camera-ui-homeassistant': '',
+  'camera-ui-nest': '',
   'camera-ui-pamdiff': '',
   'camera-ui-rust-motion': '',
   'camera-ui-smtp': '',
   'camera-ui-tuya': '',
+  'camera-ui-unifi-protect': '',
   'camera-ui-wasm-motion': '',
 };
 
