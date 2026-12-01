@@ -80,6 +80,14 @@
     "screenshots": [],
     "protocolLevel": 2
   },
+  "@camera.ui/camera-ui-nest": {
+    "displayName": "Google Nest",
+    "category": "camera-source",
+    "featured": false,
+    "tagline": "Integrates Google Nest cameras and doorbells into camera.ui through Google Device Access, with device discovery, live streaming and events.",
+    "logo": "https://raw.githubusercontent.com/cameraui/plugins/main/camera-ui-nest/logo.png",
+    "screenshots": []
+  },
   "@camera.ui/camera-ui-nvr": {
     "displayName": "NVR",
     "category": "recording",
@@ -205,6 +213,14 @@
     "logo": "https://raw.githubusercontent.com/cameraui/plugins/main/camera-ui-tuya/logo.png",
     "screenshots": [],
     "protocolLevel": 2
+  },
+  "@camera.ui/camera-ui-unifi-protect": {
+    "displayName": "UniFi Protect",
+    "category": "camera-source",
+    "featured": false,
+    "tagline": "Integrates the cameras and doorbells of a UniFi Protect console into camera.ui, with live streams, snapshots, two-way audio, and motion, smart detection, audio and doorbell events.",
+    "logo": "https://raw.githubusercontent.com/cameraui/plugins/main/camera-ui-unifi-protect/logo.png",
+    "screenshots": []
   },
   "@camera.ui/camera-ui-wasm-motion": {
     "displayName": "WASM Motion",
