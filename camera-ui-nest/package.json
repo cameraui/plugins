@@ -1,7 +1,7 @@
 {
   "displayName": "Google Nest",
   "name": "@camera.ui/camera-ui-nest",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Integrates Google Nest cameras and doorbells into camera.ui through Google Device Access, with device discovery, live streaming and events.",
   "author": "seydx (https://github.com/cameraui/plugins)",
   "main": "./bundle/dist/index.js",
