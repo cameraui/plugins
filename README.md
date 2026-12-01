@@ -8,6 +8,7 @@ Official plugins for the camera.ui ecosystem.
 | [Coral](camera-ui-coral)                     | `@camera.ui/camera-ui-coral`           |
 | [CoreML](camera-ui-coreml)                   | `@camera.ui/camera-ui-coreml`          |
 | [Eufy](camera-ui-eufy)                       | `@camera.ui/camera-ui-eufy`            |
+| [Google Nest](camera-ui-nest)                | `@camera.ui/camera-ui-nest`            |
 | [Hailo](camera-ui-hailo)                     | `@camera.ui/camera-ui-hailo`           |
 | [Home Assistant](camera-ui-homeassistant)    | `@camera.ui/camera-ui-homeassistant`   |
 | [HomeKit](camera-ui-homekit)                 | `@camera.ui/camera-ui-homekit`         |
