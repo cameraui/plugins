@@ -86,7 +86,8 @@
     "featured": false,
     "tagline": "Integrates Google Nest cameras and doorbells into camera.ui through Google Device Access, with device discovery, live streaming and events.",
     "logo": "https://raw.githubusercontent.com/cameraui/plugins/main/camera-ui-nest/logo.png",
-    "screenshots": []
+    "screenshots": [],
+    "protocolLevel": 2
   },
   "@camera.ui/camera-ui-nvr": {
     "displayName": "NVR",
