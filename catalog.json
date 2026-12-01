@@ -221,7 +221,8 @@
     "featured": false,
     "tagline": "Integrates the cameras and doorbells of a UniFi Protect console into camera.ui, with live streams, snapshots, two-way audio, and motion, smart detection, audio and doorbell events.",
     "logo": "https://raw.githubusercontent.com/cameraui/plugins/main/camera-ui-unifi-protect/logo.png",
-    "screenshots": []
+    "screenshots": [],
+    "protocolLevel": 2
   },
   "@camera.ui/camera-ui-wasm-motion": {
     "displayName": "WASM Motion",
