@@ -27,7 +27,7 @@
     "@camera.ui/sdk": "^1.5.1",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^26.6.6",
-    "@typescript-eslint/parser": "^8.73.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0",
     "eslint": "9.39.2",
@@ -37,7 +37,7 @@
     "set-interval-async": "^3.0.6",
     "sharp": "^0.35.5",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.73.0",
+    "typescript-eslint": "^8.74.0",
     "updates": "^20.0.2"
   },
   "bugs": {
