@@ -1,3 +1,8 @@
+## [0.1.1]
+
+- **PTZ cameras from other makers move.** For a camera Protect adopted through ONVIF, the joystick now shows and turns and zooms the camera at the one speed Protect uses for it.
+- **Go to home no longer ends with Not applied.** It showed on every PTZ camera, even when the camera had moved.
+
 ## [0.1.0]
 
 **Needs camera.ui 2.6.0.**

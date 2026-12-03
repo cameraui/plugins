@@ -85,6 +85,7 @@ export class ProtectPtz extends PTZControl {
     // camera.ui asks for home with the origin, protect has no absolute move
     if (position.pan || position.tilt || position.zoom) throw new Error('UniFi Protect cameras move to presets and by direction, not to a position');
     await this.goto(HOME_SLOT);
+    await super.setPosition(position);
   }
 
   protected override onStart(): void {
@@ -134,8 +135,11 @@ export class ProtectPtz extends PTZControl {
     const reading = await this.read<ProtectPosition>('/ptz/position');
     if (!reading) return;
     const { steps } = reading;
-    const { pan, tilt, zoom } = this.camera().config.featureFlags;
-    const position = { pan: share(steps.pan, pan) * 2 - 1, tilt: share(steps.tilt, tilt) * 2 - 1, zoom: share(steps.zoom, zoom) };
+    const { isThirdPartyCamera, featureFlags } = this.camera().config;
+    // a third party camera reports its onvif position, already normalized
+    const position = isThirdPartyCamera
+      ? { pan: clamp(steps.pan, -1, 1), tilt: clamp(steps.tilt, -1, 1), zoom: clamp(steps.zoom, 0, 1) }
+      : { pan: share(steps.pan, featureFlags.pan) * 2 - 1, tilt: share(steps.tilt, featureFlags.tilt) * 2 - 1, zoom: share(steps.zoom, featureFlags.zoom) };
     await super.setPosition(position);
     return position;
   }
@@ -150,6 +154,8 @@ export class ProtectPtz extends PTZControl {
 }
 
 function axisCapabilities(config: ProtectCameraConfig): PTZCapability[] {
+  // protect moves a third party camera by onvif at one speed and has no axis ranges or centring for it
+  if (config.isThirdPartyCamera) return [PTZCapability.Pan, PTZCapability.Tilt, PTZCapability.Zoom, PTZCapability.VelocityControl];
   const { pan, tilt, zoom } = config.featureFlags;
   const capabilities: PTZCapability[] = [];
   if (hasRange(pan)) capabilities.push(PTZCapability.Pan);
