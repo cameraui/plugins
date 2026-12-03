@@ -1,5 +1,5 @@
 ncnn==1.0.20261020
-camera-ui-sdk==1.5.1
+camera-ui-sdk==1.5.2
 camera-ui-ml==1.2.21
 numpy==2.4.6
 Pillow==13.0.0

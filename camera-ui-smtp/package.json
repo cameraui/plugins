@@ -24,11 +24,11 @@
     "smtp-server": "^3.21.7"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.2",
-    "@camera.ui/sdk": "^1.5.1",
+    "@camera.ui/cli": "^0.2.3",
+    "@camera.ui/sdk": "^1.5.2",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/mailparser": "^3.9.0",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@types/smtp-server": "^3.5.13",
     "@typescript-eslint/parser": "^8.74.0",
     "cross-env": "^10.1.0",

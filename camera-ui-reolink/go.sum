@@ -4,8 +4,8 @@ github.com/bluenviron/mediacommon/v2 v2.9.0 h1:8gBeby10B/qD8ctnesKTHx3pgdsxiZcaQ
 github.com/bluenviron/mediacommon/v2 v2.9.0/go.mod h1:syqw4j2RmBCKZgUtGFtB/7gcnh1aaX8I3vd24+bgXWc=
 github.com/cameraui/rpc/go v1.1.6 h1:EaEVrgJ4ISTABmBoisioaSayPKp1GzXEWH/sKeHs1GE=
 github.com/cameraui/rpc/go v1.1.6/go.mod h1:WHjNbo8m2qK1lm1kvmMGtyyq6svPyDT4f+PDn9onMX0=
-github.com/cameraui/sdk/go v1.5.2 h1:HjLQjRzvaZacQS7GHCVSzMg/spb73POOm10mmbNtOlQ=
-github.com/cameraui/sdk/go v1.5.2/go.mod h1:ix1zXO+CBK5JRUunG1KqdLYP8XW+qTueGPwgdJkjkJw=
+github.com/cameraui/sdk/go v1.5.3 h1:EwdGS90mvuV9D2KeJZRvoEfspDTr3QlAFjdvAW+Hp54=
+github.com/cameraui/sdk/go v1.5.3/go.mod h1:ix1zXO+CBK5JRUunG1KqdLYP8XW+qTueGPwgdJkjkJw=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
