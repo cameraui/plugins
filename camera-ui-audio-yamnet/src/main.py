@@ -72,7 +72,6 @@ class YAMNetPlugin(BasePlugin, AudioDetectionInterface):
                 "key": "threshold",
                 "title": "Confidence Threshold",
                 "description": "Minimum confidence for detections (0-1)",
-                "group": "Detection",
                 "store": False,
                 "defaultValue": DEFAULT_THRESHOLD,
                 "minimum": 0.1,
