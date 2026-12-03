@@ -19,6 +19,7 @@ import type {
   LoggerService,
   MediaPlayerControlLike,
   MotionSensorLike,
+  PluginAssignments,
   SensorLike,
   SirenControlLike,
   ThermostatControlLike,
@@ -206,6 +207,11 @@ export function heightForAspectRatio(width: number, aspectRatio: CameraAspectRat
 
 export function isAirPurifierControl(obj: any): obj is AirPurifierControlLike {
   return obj && typeof obj === 'object' && 'type' in obj && obj.type === SensorType.AirPurifier;
+}
+
+export function isSensorInUse(camera: CameraDevice, sensor: SensorLike): boolean {
+  const slot = camera.assignments[sensor.type as keyof PluginAssignments];
+  return Array.isArray(slot) ? slot.some((entry) => entry.sensorId === sensor.id) : slot?.sensorId === sensor.id;
 }
 
 export function isBatteryInfo(obj: any): obj is BatteryInfoLike {

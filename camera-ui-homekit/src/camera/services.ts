@@ -2,7 +2,7 @@ import { DoorbellProperty, LightCapability, LightProperty, SirenProperty } from 
 
 import { Characteristic, Service } from '../hap.js';
 import { bindBatteryCharacteristics } from '../utils/battery.js';
-import { followReachability, isBatteryInfo, isDoorbellTrigger, isLightControl, isSirenControl, Subscribed, writeSensor } from '../utils/utils.js';
+import { followReachability, isBatteryInfo, isDoorbellTrigger, isLightControl, isSensorInUse, isSirenControl, Subscribed, writeSensor } from '../utils/utils.js';
 
 import type { BatteryInfoLike, CameraDevice, DetectionEvent, DetectionEventType, Disposable, LightControlLike, SensorLike, SirenControlLike } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
@@ -18,6 +18,7 @@ export class CameraServices extends Subscribed {
   private doorbellService?: Service;
   private batteryService?: Service;
 
+  private offeredSensors = new Map<string, SensorLike>();
   private sensorSubscriptions = new Map<string, Disposable>();
   private capabilitySubscriptions = new Map<string, Disposable>();
   private reachabilitySubscriptions = new Map<string, Disposable>();
@@ -53,6 +54,8 @@ export class CameraServices extends Subscribed {
           this.removeDoorbellService();
         }
       }),
+
+      this.cameraDevice.onPropertyChange('assignments').subscribe(() => this.followSensorUse()),
     );
 
     for (const sensor of sensors) {
@@ -65,6 +68,51 @@ export class CameraServices extends Subscribed {
   }
 
   public addSensor(sensor: SensorLike): void {
+    this.offeredSensors.set(sensor.id, sensor);
+    if (isSensorInUse(this.cameraDevice, sensor)) {
+      this.addSensorServices(sensor);
+    }
+  }
+
+  public removeSensor(sensorId: string): void {
+    this.offeredSensors.delete(sensorId);
+    this.removeSensorServices(sensorId);
+  }
+
+  public cleanup(): void {
+    for (const sub of this.sensorSubscriptions.values()) {
+      sub.dispose();
+    }
+    this.sensorSubscriptions.clear();
+
+    for (const sub of this.capabilitySubscriptions.values()) {
+      sub.dispose();
+    }
+    this.capabilitySubscriptions.clear();
+
+    for (const sub of this.reachabilitySubscriptions.values()) {
+      sub.dispose();
+    }
+    this.reachabilitySubscriptions.clear();
+
+    this.doorbellSensorIds.clear();
+    this.ringingSensorIds.clear();
+    this.sensorServices.clear();
+    this.unsubscribe();
+    this.services.forEach((service) => service.removeAllListeners());
+  }
+
+  private followSensorUse(): void {
+    for (const sensor of this.offeredSensors.values()) {
+      if (isSensorInUse(this.cameraDevice, sensor)) {
+        this.addSensorServices(sensor);
+      } else {
+        this.removeSensorServices(sensor.id);
+      }
+    }
+  }
+
+  private addSensorServices(sensor: SensorLike): void {
     if (this.sensorSubscriptions.has(sensor.id)) {
       return;
     }
@@ -80,7 +128,7 @@ export class CameraServices extends Subscribed {
     }
   }
 
-  public removeSensor(sensorId: string): void {
+  private removeSensorServices(sensorId: string): void {
     this.sensorSubscriptions.get(sensorId)?.dispose();
     this.sensorSubscriptions.delete(sensorId);
     this.capabilitySubscriptions.get(sensorId)?.dispose();
@@ -116,29 +164,6 @@ export class CameraServices extends Subscribed {
       this.batteryService = undefined;
       this.batterySensorId = undefined;
     }
-  }
-
-  public cleanup(): void {
-    for (const sub of this.sensorSubscriptions.values()) {
-      sub.dispose();
-    }
-    this.sensorSubscriptions.clear();
-
-    for (const sub of this.capabilitySubscriptions.values()) {
-      sub.dispose();
-    }
-    this.capabilitySubscriptions.clear();
-
-    for (const sub of this.reachabilitySubscriptions.values()) {
-      sub.dispose();
-    }
-    this.reachabilitySubscriptions.clear();
-
-    this.doorbellSensorIds.clear();
-    this.ringingSensorIds.clear();
-    this.sensorServices.clear();
-    this.unsubscribe();
-    this.services.forEach((service) => service.removeAllListeners());
   }
 
   private handleDetectionEvent(type: DetectionEventType, event: DetectionEvent): void {

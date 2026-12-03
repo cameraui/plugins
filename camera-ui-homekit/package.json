@@ -48,7 +48,7 @@
     "url": "https://github.com/cameraui/plugins/issues"
   },
   "engines": {
-    "camera.ui": ">=2.6.0",
+    "camera.ui": ">=2.6.1",
     "node": ">=24.5.0"
   },
   "os": [],
