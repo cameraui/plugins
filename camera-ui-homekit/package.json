@@ -25,10 +25,10 @@
     "chacha": "^2.1.0",
     "pick-port": "^2.2.1",
     "save": "^2.9.0",
-    "werift": "^0.28.0"
+    "werift": "^0.29.3"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.3",
+    "@camera.ui/cli": "^0.2.4",
     "@camera.ui/sdk": "^1.5.2",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "26.6.11",
@@ -69,6 +69,14 @@
     "type": "git",
     "url": "git+https://github.com/cameraui/plugins.git",
     "directory": "camera-ui-homekit"
+  },
+  "overrides": {
+    "micromark-extension-math": {
+      "katex": "^0.19.1"
+    },
+    "oxfmt": {
+      "tinypool": "^2.2.0"
+    }
   },
   "allowScripts": {
     "chacha-native": true,
