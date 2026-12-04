@@ -3,6 +3,7 @@
 **Needs camera.ui 2.6.1.**
 
 - **A camera in Home shows what it uses in camera.ui.** It carries the battery you picked for the camera, and only the lights, sirens and doorbells that are on for it. Both are set in the camera's Plugins tab.
+- **A security fix for streaming to Apple Home.**
 
 ## [1.4.0]
 
