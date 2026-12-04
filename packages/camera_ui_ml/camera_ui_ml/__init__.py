@@ -67,7 +67,7 @@ from .preprocess import (
     to_tensor,
 )
 from .runtime import model_runtime
-from .settings import reset_stored_settings
+from .settings import refresh_descriptions, rename_stored_values, reset_stored_settings
 
 __all__ = [
     "model_runtime",
@@ -120,6 +120,8 @@ __all__ = [
     "detect_objects_in_image",
     "detect_faces_in_image",
     "detect_plates_in_image",
+    "refresh_descriptions",
+    "rename_stored_values",
     "reset_stored_settings",
     "detect_clip",
     "embed_faces",
