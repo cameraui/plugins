@@ -1,3 +1,10 @@
+## [1.2.1]
+
+**Needs camera.ui 2.6.1.**
+
+- **Adopted entities start with what they offer.** After a restart a TV has its inputs, volume and power right away and a light its brightness and colors, even while Home Assistant is still connecting. The same goes for the light and siren of a camera from Home Assistant. Before, Home briefly saw them without and reloaded them.
+- **A TV keeps its inputs while it is off.** Home Assistant lists no inputs for a TV that is off, so they disappeared from Apple Home until the TV was on again.
+
 ## [1.2.0]
 
 **Needs camera.ui 2.6.0.**

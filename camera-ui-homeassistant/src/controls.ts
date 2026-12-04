@@ -72,9 +72,8 @@ import {
 
 import { filterMinutes } from './deviceSensors.js';
 import { entityUnit, fromStoredUnit, inStoredUnit } from './mapping.js';
-import { importOptions } from './types.js';
 
-import type { LightColor, LoggerService, PropertySpecOverride } from '@camera.ui/sdk';
+import type { LightColor, LoggerService, PropertySpecOverride, SensorOptions } from '@camera.ui/sdk';
 import type { PurifierPart } from './deviceSensors.js';
 import type { HaClient } from './ha.js';
 import type { HaState, HaStateAttributes } from './types.js';
@@ -252,10 +251,10 @@ export class HaTemperatureScale {
 export class HaLockControl extends LockControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -270,10 +269,10 @@ export class HaLockControl extends LockControl {
 export class HaGarageControl extends GarageControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -288,10 +287,10 @@ export class HaGarageControl extends GarageControl {
 export class HaCoverControl extends CoverControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -316,10 +315,10 @@ export class HaThermostatControl extends ThermostatControl {
 
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -382,10 +381,10 @@ export class HaThermostatControl extends ThermostatControl {
 export class HaFanControl extends FanControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -407,10 +406,10 @@ export class HaFanControl extends FanControl {
 export class HaValveControl extends ValveControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -434,10 +433,10 @@ export class HaSceneControl extends SceneControl {
 
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -460,10 +459,10 @@ export class HaSceneControl extends SceneControl {
 export class HaHumidifierControl extends HumidifierControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -499,10 +498,10 @@ export class HaAirPurifierControl extends AirPurifierControl {
 
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   get entityIds(): string[] {
@@ -620,10 +619,10 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
 
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -704,10 +703,10 @@ export class HaWaterHeaterControl extends WaterHeaterControl {
 export class HaVacuumControl extends VacuumControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -767,10 +766,10 @@ export class HaVacuumControl extends VacuumControl {
 export class HaLawnMowerControl extends LawnMowerControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -801,10 +800,10 @@ export class HaLawnMowerControl extends LawnMowerControl {
 export class HaMediaPlayerControl extends MediaPlayerControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -878,7 +877,9 @@ export class HaMediaPlayerControl extends MediaPlayerControl {
 
   private offerFeatures({ supported_features: features = 0, source_list: list, device_class: deviceClass }: HaStateAttributes): void {
     this.setPropertySpec(MediaPlayerProperty.Command, { values: supported(features, MEDIA_PLAYER_COMMANDS) });
-    const sources = Array.isArray(list) ? list.map(String) : [];
+    const listed = Array.isArray(list) ? list.map(String) : [];
+    // an off player lists no sources, its inputs stay
+    const sources = listed.length ? listed : this.knownSources();
     const capabilities = [
       ...supported(features, MEDIA_PLAYER_FEATURES).filter((capability) => capability !== MediaPlayerCapability.Source || sources.length > 0),
       MediaPlayerCapability.NowPlaying,
@@ -889,15 +890,19 @@ export class HaMediaPlayerControl extends MediaPlayerControl {
     const kind = Object.values(MediaPlayerKind).find((value) => value === deviceClass);
     if (kind && kind !== this.kind) this.setKind(kind);
   }
+
+  private knownSources(): string[] {
+    return (this.propertySpecs[MediaPlayerProperty.Source]?.choices ?? []).map((choice) => String(choice.value));
+  }
 }
 
 export class HaSecuritySystem extends SecuritySystem {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -917,10 +922,10 @@ export class HaSecuritySystem extends SecuritySystem {
 export class HaSwitchControl extends SwitchControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -935,10 +940,10 @@ export class HaSwitchControl extends SwitchControl {
 export class HaOutletControl extends OutletControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -953,10 +958,10 @@ export class HaOutletControl extends OutletControl {
 export class HaLightControl extends LightControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -987,10 +992,10 @@ export class HaLightControl extends LightControl {
 export class HaSirenControl extends SirenControl {
   constructor(
     name: string,
-    nativeId: string,
+    options: SensorOptions,
     private readonly command: CommandFn,
   ) {
-    super(name, importOptions(nativeId));
+    super(name, options);
   }
 
   writeStates(partial: Record<string, unknown>): void {
@@ -1359,44 +1364,44 @@ export function commandToService(kind: ControlKind, entityId: string, property: 
   }
 }
 
-export function createControl(kind: ControlKind, name: string, nativeId: string, command: CommandFn): HaControl {
+export function createControl(kind: ControlKind, name: string, options: SensorOptions, command: CommandFn): HaControl {
   switch (kind) {
     case 'lock':
-      return new HaLockControl(name, nativeId, command);
+      return new HaLockControl(name, options, command);
     case 'garage':
-      return new HaGarageControl(name, nativeId, command);
+      return new HaGarageControl(name, options, command);
     case 'cover':
-      return new HaCoverControl(name, nativeId, command);
+      return new HaCoverControl(name, options, command);
     case 'thermostat':
-      return new HaThermostatControl(name, nativeId, command);
+      return new HaThermostatControl(name, options, command);
     case 'fan':
-      return new HaFanControl(name, nativeId, command);
+      return new HaFanControl(name, options, command);
     case 'valve':
-      return new HaValveControl(name, nativeId, command);
+      return new HaValveControl(name, options, command);
     case 'scene':
-      return new HaSceneControl(name, nativeId, command);
+      return new HaSceneControl(name, options, command);
     case 'humidifier':
-      return new HaHumidifierControl(name, nativeId, command);
+      return new HaHumidifierControl(name, options, command);
     case 'airPurifier':
-      return new HaAirPurifierControl(name, nativeId, command);
+      return new HaAirPurifierControl(name, options, command);
     case 'waterHeater':
-      return new HaWaterHeaterControl(name, nativeId, command);
+      return new HaWaterHeaterControl(name, options, command);
     case 'vacuum':
-      return new HaVacuumControl(name, nativeId, command);
+      return new HaVacuumControl(name, options, command);
     case 'lawnMower':
-      return new HaLawnMowerControl(name, nativeId, command);
+      return new HaLawnMowerControl(name, options, command);
     case 'mediaPlayer':
-      return new HaMediaPlayerControl(name, nativeId, command);
+      return new HaMediaPlayerControl(name, options, command);
     case 'securitySystem':
-      return new HaSecuritySystem(name, nativeId, command);
+      return new HaSecuritySystem(name, options, command);
     case 'switch':
-      return new HaSwitchControl(name, nativeId, command);
+      return new HaSwitchControl(name, options, command);
     case 'outlet':
-      return new HaOutletControl(name, nativeId, command);
+      return new HaOutletControl(name, options, command);
     case 'light':
-      return new HaLightControl(name, nativeId, command);
+      return new HaLightControl(name, options, command);
     case 'siren':
-      return new HaSirenControl(name, nativeId, command);
+      return new HaSirenControl(name, options, command);
   }
 }
 

@@ -1,7 +1,9 @@
+import type { AdoptedSensor, SensorOptions } from '@camera.ui/sdk';
+
 export const IMPORT_ORIGIN = 'homeassistant';
 
-export function importOptions(nativeId: string): { nativeId: string; origin: string } {
-  return { nativeId, origin: IMPORT_ORIGIN };
+export function importOptions(nativeId: string, known?: Pick<AdoptedSensor, 'capabilities' | 'propertySpecs'>): SensorOptions {
+  return { nativeId, origin: IMPORT_ORIGIN, capabilities: known?.capabilities, propertySpecs: known?.propertySpecs };
 }
 
 export interface StorageValues {

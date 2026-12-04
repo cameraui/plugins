@@ -284,9 +284,7 @@ export default class HomeAssistant extends BasePlugin<StorageValues> implements 
   }
 
   private bind(record: AdoptedSensor): BoundSensor | undefined {
-    const imported = createImportedSensor({ type: record.type, name: record.name, nativeId: record.nativeId, address: record.address }, (kind) =>
-      this.commandFor(record.nativeId, kind),
-    );
+    const imported = createImportedSensor(record, (kind) => this.commandFor(record.nativeId, kind));
     if (!imported) {
       this.logger.warn(`No sensor type for adopted "${record.name}" (${record.type}), it stays disconnected`);
       return undefined;

@@ -96,7 +96,7 @@ export class HaCamera {
     });
 
     const entities = deviceEntities(registry, states, group, this.host.doorbellIds());
-    await this.createSensors([...entities.values()], detectionKinds(group, [...entities.values()]));
+    await this.createSensors(entities, states, detectionKinds(group, [...entities.values()]));
     for (const [entityId, entity] of entities) this.bind(entityId, entity);
 
     for (const [entityId, apply] of this.bindings) apply(states.get(entityId) ?? null, false);
@@ -155,7 +155,7 @@ export class HaCamera {
     return [this.motion, this.objects, this.audio, this.doorbell, this.battery, ...controls].filter((sensor) => !!sensor);
   }
 
-  private async createSensors(entities: CameraEntity[], kinds: ReadonlySet<string>): Promise<void> {
+  private async createSensors(entities: ReadonlyMap<string, CameraEntity>, states: ReadonlyMap<string, HaState>, kinds: ReadonlySet<string>): Promise<void> {
     const id = (kind: string): string => `${this.nativeId}:${kind}`;
 
     if (kinds.has('motion')) this.motion ??= await this.add(new HaMotionSensor(id('motion')));
@@ -163,13 +163,17 @@ export class HaCamera {
     if (kinds.has('audio')) this.audio ??= await this.add(new HaAudioSensor(id('audio')));
     if (kinds.has('doorbell')) this.doorbell ??= await this.add(new DoorbellTrigger('Home Assistant Doorbell', importOptions(id('doorbell'))));
 
-    const parts = new Set(entities.flatMap((entity) => (entity.kind === 'battery' ? [entity.part] : [])));
+    const parts = new Set([...entities.values()].flatMap((entity) => (entity.kind === 'battery' ? [entity.part] : [])));
     if (parts.size) this.battery ??= await this.add(new HaBatteryInfo(id('battery'), parts));
 
     for (const kind of ['light', 'siren'] as const) {
       if (!kinds.has(kind) || this.controls.has(kind)) continue;
       const name = kind === 'light' ? 'Home Assistant Light' : 'Home Assistant Siren';
-      const control = createControl(kind, name, id(kind), (property, value) => this.command(kind, property, value));
+      const control = createControl(kind, name, importOptions(id(kind)), (property, value) => this.command(kind, property, value));
+      const entityId = [...entities].find(([, entity]) => entity.kind === kind)?.[0];
+      const state = entityId ? states.get(entityId) : undefined;
+      // register with the entity's features already
+      if (state && state.state !== 'unavailable' && state.state !== 'unknown') applyControlState(kind, control, state, false);
       this.controls.set(kind, { control: await this.add(control) });
     }
   }

@@ -5,7 +5,7 @@ import { applyControlState, controlKindForEntity, createControl } from './contro
 import { entityUnit, inStoredUnit, mapEntity } from './mapping.js';
 import { importOptions } from './types.js';
 
-import type { SensorCategory, SensorMeta } from '@camera.ui/sdk';
+import type { AdoptedSensor, SensorCategory, SensorMeta } from '@camera.ui/sdk';
 import type { CommandFn, ControlKind, HaControl } from './controls.js';
 import type { Detection } from './integrations/types.js';
 import type { HaState } from './types.js';
@@ -42,13 +42,6 @@ export type ImportedSensor =
   | { kind: 'doorbell'; sensor: DoorbellTrigger; lastEventState?: string }
   | { kind: 'button'; sensor: ButtonTrigger; lastEventState?: string }
   | { kind: 'control'; controlKind: ControlKind; sensor: HaControl };
-
-export interface ImportSpec {
-  type: SensorType;
-  name: string;
-  nativeId: string;
-  address?: string;
-}
 
 const CONTROL_SENSOR_TYPES: Record<ControlKind, SensorType> = {
   lock: SensorType.Lock,
@@ -116,19 +109,21 @@ export function detectionSensorType(detection: Detection): SensorType {
   return DETECTION_SENSOR_TYPES[detection.kind];
 }
 
-export function createImportedSensor(spec: ImportSpec, commandFor: (kind: ControlKind) => CommandFn): ImportedSensor | undefined {
-  const imported = buildImportedSensor(spec, commandFor);
-  if (imported && spec.address) imported.sensor.setAddress(spec.address);
+export function createImportedSensor(record: AdoptedSensor, commandFor: (kind: ControlKind) => CommandFn): ImportedSensor | undefined {
+  const imported = buildImportedSensor(record, commandFor);
+  if (imported && record.address) imported.sensor.setAddress(record.address);
   return imported;
 }
 
-function buildImportedSensor({ type, name, nativeId }: ImportSpec, commandFor: (kind: ControlKind) => CommandFn): ImportedSensor | undefined {
+function buildImportedSensor(record: AdoptedSensor, commandFor: (kind: ControlKind) => CommandFn): ImportedSensor | undefined {
+  const { type, name, nativeId } = record;
+  const options = importOptions(nativeId, record);
   const controlKind = CONTROL_KINDS.get(type);
   if (controlKind) {
-    return { kind: 'control', controlKind, sensor: createControl(controlKind, name, nativeId, commandFor(controlKind)) };
+    return { kind: 'control', controlKind, sensor: createControl(controlKind, name, options, commandFor(controlKind)) };
   }
   if (type === SensorType.Motion) {
-    return { kind: 'motion', sensor: new MotionSensor(name, importOptions(nativeId)) };
+    return { kind: 'motion', sensor: new MotionSensor(name, options) };
   }
   if (type === SensorType.Object) {
     return { kind: 'object', sensor: new HaObjectSensor(nativeId, name) };
@@ -137,14 +132,14 @@ function buildImportedSensor({ type, name, nativeId }: ImportSpec, commandFor: (
     return { kind: 'audio', sensor: new HaAudioSensor(nativeId, name) };
   }
   if (type === SensorType.Doorbell) {
-    return { kind: 'doorbell', sensor: new DoorbellTrigger(name, importOptions(nativeId)) };
+    return { kind: 'doorbell', sensor: new DoorbellTrigger(name, options) };
   }
   if (type === SensorType.Button) {
     // which presses the entity offers is only known from its state
-    return { kind: 'button', sensor: new ButtonTrigger(name, { ...importOptions(nativeId), presses: [ButtonPress.Double, ButtonPress.Long] }) };
+    return { kind: 'button', sensor: new ButtonTrigger(name, { ...options, presses: [ButtonPress.Double, ButtonPress.Long] }) };
   }
   if (type === SensorType.Presence) {
-    return { kind: 'presence', sensor: new PresenceSensor(name, importOptions(nativeId)) };
+    return { kind: 'presence', sensor: new PresenceSensor(name, options) };
   }
 
   const meta = sensorMeta(type);
