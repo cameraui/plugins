@@ -40,7 +40,8 @@ export class RingAccessories {
 
   public adopt(record: AdoptedSensor): Sensor<any, any, any> | undefined {
     const address = parseNativeId(record.nativeId);
-    const bound = address && createSensor(address.family, address.kind, record.name, { nativeId: record.nativeId }, this.context);
+    const options = { nativeId: record.nativeId, capabilities: record.capabilities, propertySpecs: record.propertySpecs };
+    const bound = address && createSensor(address.family, address.kind, record.name, options, this.context);
     if (!address || !bound) {
       this.context.logger.warn(`Adopted sensor "${record.name}" is no Ring device this plugin knows, it stays disconnected`);
       return undefined;
