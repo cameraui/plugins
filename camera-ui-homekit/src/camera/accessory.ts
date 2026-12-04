@@ -44,7 +44,7 @@ import type { CameraStorageValues } from '../types.js';
 import type { RecordingAudio } from './recordingSession.js';
 import type { SecureVideoCodec } from './sframeRtp.js';
 
-const PROBE_TIMEOUT = 5000;
+const PROBE_TIMEOUT = 15_000; // only waits for a source whose codec camera.ui has not seen yet, cloud cameras start slowly
 const SECURE_VIDEO_AUDIO_TIER = {
   identifier: 1,
   targetAverageBitrate: 24000,
@@ -79,6 +79,7 @@ export class CameraAccessory extends Subscribed {
   private publishing?: Promise<void>;
   private cameraSeenOnline = false;
   private instanceId: Promise<string | undefined>;
+  private launched: Promise<boolean>;
   private identitySettled = false;
 
   private sourceCodec: SecureVideoCodec = 'hevc';
@@ -98,6 +99,7 @@ export class CameraAccessory extends Subscribed {
     this.cameraDevice = cameraDevice;
     this.publishedExternalAccessories = platform.publishedExternalAccessories;
     this.instanceId = platform.instanceId();
+    this.launched = platform.launched;
     this.sourceHotMode = this.hotMode();
 
     this.cameraStorage = this.createCameraStorage();
@@ -195,6 +197,8 @@ export class CameraAccessory extends Subscribed {
 
   private async runPublishAccessory(republish?: boolean): Promise<void> {
     if (!this.published) {
+      if (!(await this.launched)) return;
+
       try {
         await this.settleIdentity();
 

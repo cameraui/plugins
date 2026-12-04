@@ -4,6 +4,7 @@
 
 - **A camera in Home shows what it uses in camera.ui.** It carries the battery you picked for the camera, and only the lights, sirens and doorbells that are on for it. Both are set in the camera's Plugins tab.
 - **Names you give in the Home app stay after a restart.** That covers cameras with their lights, sirens, motion sensor and doorbell, sensors on the bridge and TVs. Renaming the camera, sensor or TV in camera.ui replaces the name from Home.
+- **Home no longer reloads cameras after every restart.** Before, it could briefly see a camera without its light and siren, or first set up a camera with a slow stream the wrong way.
 - **A security fix for streaming to Apple Home.**
 
 ## [1.4.0]

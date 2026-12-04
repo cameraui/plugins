@@ -20,6 +20,7 @@ import type { PluginStorageValues } from './types.js';
 export default class HomeKit extends BasePlugin<PluginStorageValues> {
   public publishedExternalAccessories = new Map<MacAddress, Accessory>();
   public televisionGroups = new Map<string, string>();
+  public readonly launched: Promise<boolean>;
 
   private readonly cameras = new Map<string, CameraDevice>();
   private accessories = new Map<string, CameraAccessory>();
@@ -31,9 +32,14 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   private routeSubscriptions = new Map<string, Disposable>();
   private pending = new Map<string, Promise<void>>();
   private instanceIdLookup?: Promise<string | undefined>;
+  private settleLaunch!: (launched: boolean) => void;
 
   constructor(logger: LoggerService, api: PluginAPI, storage: DeviceStorage<PluginStorageValues>) {
     super(logger, api, storage);
+
+    this.launched = new Promise((resolve) => {
+      this.settleLaunch = resolve;
+    });
 
     const legacyDir = resolve(this.api.storagePath, 'accessories');
     // camera.ui before 2.4.0 has no synchronous writes, HAP keeps its files there
@@ -197,10 +203,13 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
   }
 
   private async start(): Promise<void> {
+    this.settleLaunch(true);
     await this.sensorBridge.start(await this.instanceId());
   }
 
   private async stop(): Promise<void> {
+    this.settleLaunch(false);
+
     for (const sub of this.routeSubscriptions.values()) {
       sub.dispose();
     }
