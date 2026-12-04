@@ -8,6 +8,7 @@ export interface PluginStorageValues {
   televisions?: Record<string, TelevisionIdentity>;
   televisionInputs?: Record<string, TelevisionInputs>;
   hiddenZones?: string[];
+  serviceNames?: ServiceNames;
   seenInstanceId?: string;
 }
 
@@ -31,6 +32,13 @@ export interface TelevisionInput {
 
 export type TelevisionInputs = Record<string, TelevisionInput>;
 
+export interface ServiceName {
+  name: string;
+  replaces: string;
+}
+
+export type ServiceNames = Record<string, ServiceName>;
+
 export interface CameraStorageValues {
   accessoryPin: string;
   accessoryPortOverride: number;
@@ -45,5 +53,6 @@ export interface CameraStorageValues {
   streamAsRequested: boolean;
   alwaysTranscodeForRecording: boolean;
   advertiser: string;
+  serviceNames?: ServiceNames;
   seenInstanceId?: string;
 }

@@ -6,6 +6,7 @@ import { followReachability, isBatteryInfo, isDoorbellTrigger, isLightControl, i
 
 import type { BatteryInfoLike, CameraDevice, DetectionEvent, DetectionEventType, Disposable, LightControlLike, SensorLike, SirenControlLike } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
+import type { ServiceNameStore } from '../utils/serviceNames.js';
 
 export class CameraServices extends Subscribed {
   public services: Service[] = [];
@@ -29,7 +30,12 @@ export class CameraServices extends Subscribed {
 
   private activeEventTypes?: Set<string>;
 
-  constructor(accessory: Accessory, cameraDevice: CameraDevice, sensors: Iterable<SensorLike>) {
+  constructor(
+    accessory: Accessory,
+    cameraDevice: CameraDevice,
+    sensors: Iterable<SensorLike>,
+    private names: ServiceNameStore,
+  ) {
     super();
 
     this.accessory = accessory;
@@ -187,6 +193,7 @@ export class CameraServices extends Subscribed {
     this.cameraLogger.debug('Adding motion service');
 
     const motionService = this.accessory.getService(Service.MotionSensor) ?? this.accessory.addService(Service.MotionSensor, 'Motion Sensor');
+    this.names.keep(motionService);
 
     motionService.getCharacteristic(Characteristic.MotionDetected).updateValue(false);
     motionService.getCharacteristic(Characteristic.MotionDetected).on('change', (change) => {
@@ -207,6 +214,7 @@ export class CameraServices extends Subscribed {
     this.cameraLogger.debug('Adding doorbell service');
 
     const doorbellService = this.accessory.getService(Service.Doorbell) ?? this.accessory.addService(Service.Doorbell, 'Doorbell');
+    this.names.keep(doorbellService);
 
     doorbellService.getCharacteristic(Characteristic.ProgrammableSwitchEvent).on('change', (change) => {
       if (change.oldValue !== change.newValue) {
@@ -289,6 +297,7 @@ export class CameraServices extends Subscribed {
       this.cameraLogger.debug(`Adding light service: ${displayName}, hasBrightness: ${hasBrightness}`);
 
       lightService = this.accessory.addService(Service.Lightbulb, displayName, subtype);
+      this.names.keep(lightService);
 
       lightService
         .getCharacteristic(Characteristic.On)
@@ -349,6 +358,7 @@ export class CameraServices extends Subscribed {
       this.cameraLogger.debug(`Adding siren service: ${displayName}`);
 
       sirenService = this.accessory.addService(Service.Switch, displayName, subtype);
+      this.names.keep(sirenService);
 
       sirenService
         .getCharacteristic(Characteristic.On)
@@ -384,6 +394,7 @@ export class CameraServices extends Subscribed {
     this.batterySensorId = sensor.id;
     const batteryService = this.batteryService ?? this.accessory.getService(Service.Battery) ?? this.accessory.addService(Service.Battery, 'Battery');
     if (!this.services.includes(batteryService)) {
+      this.names.keep(batteryService);
       this.services.push(batteryService);
     }
     this.batteryService = batteryService;

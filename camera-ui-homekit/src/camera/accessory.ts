@@ -28,6 +28,7 @@ import {
 import { advertiserOf, audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
 import * as mac from '../utils/mac.js';
 import { captureSnapshot } from '../utils/placeholder.js';
+import { ServiceNameStore } from '../utils/serviceNames.js';
 import { filterBindAddresses, followInstance, generateValidAccessoryName, pausesRecording, publishedName, shownName, Subscribed } from '../utils/utils.js';
 import { CmafRecordingDelegate } from './cmafRecordingDelegate.js';
 import { MultiTierRtpDelegate } from './multiTierRtpDelegate.js';
@@ -64,6 +65,7 @@ export class CameraAccessory extends Subscribed {
   private logger: LoggerService;
   private cameraLogger: LoggerService;
   private cameraDevice: CameraDevice;
+  private names: ServiceNameStore;
 
   private accessory?: Accessory;
   private cameraServices?: CameraServices;
@@ -99,6 +101,7 @@ export class CameraAccessory extends Subscribed {
     this.sourceHotMode = this.hotMode();
 
     this.cameraStorage = this.createCameraStorage();
+    this.names = new ServiceNameStore(this.cameraStorage, this.cameraLogger);
 
     this.cameraDevice.onConnected.subscribe(async (connected) => {
       if (connected) {
@@ -323,7 +326,7 @@ export class CameraAccessory extends Subscribed {
     const accessoryInformation = this.accessory.getService(Service.AccessoryInformation);
 
     accessoryInformation?.setCharacteristic(Characteristic.Name, shownName(this.cameraDevice.name));
-    accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, shownName(this.cameraDevice.name));
+    if (accessoryInformation) this.names.keep(accessoryInformation, shownName(this.cameraDevice.name));
     accessoryInformation?.setCharacteristic(Characteristic.Manufacturer, 'camera.ui');
     accessoryInformation?.setCharacteristic(Characteristic.Identify, true);
 
@@ -346,7 +349,7 @@ export class CameraAccessory extends Subscribed {
       this.cameraDevice.onPropertyChange('name').subscribe(({ newData }) => {
         this.cameraLogger.debug('Changing accessory name', newData);
         accessoryInformation?.setCharacteristic(Characteristic.Name, shownName(this.cameraDevice.name));
-        accessoryInformation?.setCharacteristic(Characteristic.ConfiguredName, shownName(this.cameraDevice.name));
+        if (accessoryInformation) this.names.keep(accessoryInformation, shownName(this.cameraDevice.name));
       }),
 
       this.cameraDevice.onPropertyChange('info').subscribe(({ newData }) => {
@@ -358,7 +361,7 @@ export class CameraAccessory extends Subscribed {
       }),
     );
 
-    this.cameraServices = new CameraServices(this.accessory, this.cameraDevice, this.attachedSensors.values());
+    this.cameraServices = new CameraServices(this.accessory, this.cameraDevice, this.attachedSensors.values(), this.names);
     const cmafAudio = this.secureVideoCodec === 'hevc' && this.cameraStorage.values.directUpload ? SECURE_VIDEO_CMAF_AUDIO : undefined;
     this.recordingDelegate = new RecordingDelegate(this, this.accessory, this.cameraDevice, cmafAudio);
 

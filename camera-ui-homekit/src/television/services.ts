@@ -6,6 +6,7 @@ import { followReachability, generateValidAccessoryName, writeSensor } from '../
 
 import type { Disposable, LoggerService, MediaPlayerControlLike, SensorPropertyChoice } from '@camera.ui/sdk';
 import type { Accessory, CharacteristicValue } from '../hap.js';
+import type { ServiceNameStore } from '../utils/serviceNames.js';
 import type { TelevisionInput, TelevisionInputs } from '../types.js';
 
 const VOLUME_STEP = 5;
@@ -54,12 +55,13 @@ export class TelevisionServices {
     private name: string,
     inputSettings: TelevisionInputs,
     private saveInputs: (inputs: TelevisionInputs) => void,
+    private names: ServiceNameStore,
     private logger: LoggerService,
   ) {
     this.inputSettings = { ...inputSettings };
     this.television = accessory.addService(Service.Television, name);
     this.television.setPrimaryService();
-    this.television.updateCharacteristic(Characteristic.ConfiguredName, name);
+    names.keep(this.television, name);
     this.television.updateCharacteristic(Characteristic.SleepDiscoveryMode, Characteristic.SleepDiscoveryMode.ALWAYS_DISCOVERABLE);
 
     const active = this.television.getCharacteristic(Characteristic.Active);
@@ -108,7 +110,7 @@ export class TelevisionServices {
 
   public rename(name: string): void {
     this.name = name;
-    this.television.updateCharacteristic(Characteristic.ConfiguredName, name);
+    this.names.keep(this.television, name);
   }
 
   public dispose(): void {

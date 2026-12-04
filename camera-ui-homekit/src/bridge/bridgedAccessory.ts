@@ -3,6 +3,7 @@ import { generateValidAccessoryName, isBatteryInfo, isValveControl } from '../ut
 import { addSensorServices, bindIrrigationSystem, displayUnits, isIrrigation, sensorCategory } from './sensorAccessory.js';
 
 import type { LoggerService, SensorLike, UnitSystem } from '@camera.ui/sdk';
+import type { ServiceNameStore } from '../utils/serviceNames.js';
 import type { IrrigationZone, SensorServiceBinding, ZoneSettings } from './sensorAccessory.js';
 
 export class BridgedAccessory {
@@ -18,6 +19,7 @@ export class BridgedAccessory {
     private logger: LoggerService,
     private unitSystem: UnitSystem,
     private zoneSettings: ZoneSettings,
+    private names: ServiceNameStore,
   ) {
     this.accessory = new Accessory(accessoryName(sensor), accessoryUUID);
     this.accessory.on(AccessoryEventTypes.IDENTIFY, () => logger.debug(`${this.accessory.displayName} identified!`));
@@ -72,7 +74,7 @@ export class BridgedAccessory {
     const name = accessoryName(main);
 
     this.accessory.displayName = name;
-    applyInformation(this.accessory, name, main);
+    applyInformation(this.accessory, name, main, this.names);
 
     let mainService: Service | undefined;
     const zones: IrrigationZone[] = [];
@@ -82,11 +84,6 @@ export class BridgedAccessory {
       const binding = addSensorServices(this.accessory, sensor, serviceName, subtype, this.logger, () => this.render(), this.unitSystem);
       if (!binding) {
         return [];
-      }
-
-      for (const service of device ? binding.services : []) {
-        service.addOptionalCharacteristic(Characteristic.ConfiguredName);
-        service.setCharacteristic(Characteristic.ConfiguredName, service.displayName);
       }
       if (device && isValveControl(sensor) && isIrrigation(sensor)) {
         zones.push({ valve: sensor, service: binding.services[0] });
@@ -106,6 +103,7 @@ export class BridgedAccessory {
     mainService?.setPrimaryService();
 
     const services = this.bindings.flatMap((binding) => binding.services);
+    services.forEach((service) => this.names.keep(service));
     const battery = services.find((service) => service.UUID === Service.Battery.UUID);
     if (mainService && battery) {
       mainService.addLinkedService(battery);
@@ -129,11 +127,11 @@ export function accessoryName(sensor: SensorLike): string {
   return generateValidAccessoryName(sensor.deviceInfo?.name ?? (sensor.displayName || sensor.name));
 }
 
-export function applyInformation(accessory: Accessory, name: string, sensor: SensorLike): void {
+export function applyInformation(accessory: Accessory, name: string, sensor: SensorLike, names: ServiceNameStore): void {
   const device = sensor.deviceInfo;
   const information = accessory.getService(Service.AccessoryInformation);
   information?.setCharacteristic(Characteristic.Name, name);
-  information?.setCharacteristic(Characteristic.ConfiguredName, name);
+  if (information) names.keep(information, name);
   information?.setCharacteristic(Characteristic.Manufacturer, device?.manufacturer ?? 'camera.ui');
   information?.setCharacteristic(Characteristic.Model, device?.model ?? sensor.type);
   information?.setCharacteristic(Characteristic.SerialNumber, device ? (device.serialNumber ?? device.id) : sensor.id);

@@ -5,7 +5,8 @@ import { accessoryName, applyInformation } from '../bridge/bridgedAccessory.js';
 import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, Categories, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
-import { filterBindAddresses, publishedName } from '../utils/utils.js';
+import { ServiceNameStore } from '../utils/serviceNames.js';
+import { filterBindAddresses, publishedName, withEntry } from '../utils/utils.js';
 import { TelevisionServices } from './services.js';
 
 import type { DeviceStorage, Disposable, JsonSchema, LoggerService, MediaPlayerControlLike, PluginAPI } from '@camera.ui/sdk';
@@ -22,6 +23,7 @@ export class TelevisionAccessory {
   private publishedExternalAccessories: Map<MacAddress, Accessory>;
   private groups: Map<string, string>;
   private instanceId: Promise<string | undefined>;
+  private names: ServiceNameStore;
 
   private accessory?: Accessory;
   private services?: TelevisionServices;
@@ -43,6 +45,7 @@ export class TelevisionAccessory {
     this.publishedExternalAccessories = platform.publishedExternalAccessories;
     this.groups = platform.televisionGroups;
     this.instanceId = platform.instanceId();
+    this.names = new ServiceNameStore(this.storage, this.logger, `tv-${player.id}`);
 
     this.subscriptions = [
       player.onPropertyChanged.subscribe(({ property }) => {
@@ -125,6 +128,7 @@ export class TelevisionAccessory {
     this.groups.delete(this.player.id);
     await this.forget();
     await this.saveInputs(undefined);
+    await this.names.forget();
     for (const { key } of this.settings()) await this.storage.removeSchema(key);
   }
 
@@ -149,7 +153,7 @@ export class TelevisionAccessory {
     if (!this.active) return;
 
     const name = this.name;
-    if (this.accessory) applyInformation(this.accessory, name, this.player);
+    if (this.accessory) applyInformation(this.accessory, name, this.player, this.names);
     this.services?.rename(name);
     await this.regroup();
   }
@@ -229,7 +233,7 @@ export class TelevisionAccessory {
     const accessory = new Accessory(publishedName(this.name), uuid.generate(`${identity.republishId}-${this.player.id}`));
     accessory.category = Categories.TELEVISION;
     accessory.on(AccessoryEventTypes.IDENTIFY, () => this.logger.debug(`TV ${this.name} identified!`));
-    applyInformation(accessory, this.name, this.player);
+    applyInformation(accessory, this.name, this.player, this.names);
 
     this.services = new TelevisionServices(
       accessory,
@@ -239,6 +243,7 @@ export class TelevisionAccessory {
       (inputs) => {
         this.saveInputs(inputs).catch((error: unknown) => this.logger.error(`Could not save the inputs of the TV ${this.name}`, error));
       },
+      this.names,
       this.logger,
     );
     this.accessory = accessory;
@@ -321,9 +326,4 @@ export class TelevisionAccessory {
 function createIdentity(sensorId: string, seenInstanceId: string | undefined): TelevisionIdentity {
   const republishId = randomBytes(8).toString('hex');
   return { address: mac.generate(`${republishId}-${sensorId}`), pin: mac.randomPinCode(), republishId, seenInstanceId };
-}
-
-function withEntry<T>(record: Record<string, T> | undefined, id: string, value: T | undefined): Record<string, T> {
-  const { [id]: _previous, ...others } = record ?? {};
-  return value ? { ...others, [id]: value } : others;
 }

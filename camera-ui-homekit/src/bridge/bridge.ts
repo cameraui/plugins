@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
+import { ServiceNameStore } from '../utils/serviceNames.js';
 import { filterBindAddresses, followInstance, isBatteryInfo } from '../utils/utils.js';
 import { BridgedAccessory } from './bridgedAccessory.js';
 import { isBridgeable } from './sensorAccessory.js';
@@ -265,7 +266,8 @@ export class SensorBridge {
     }
 
     const identity = this.identity(sensor);
-    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger, this.unitSystem, this.zoneSettings);
+    const names = new ServiceNameStore(this.storage, this.logger, identity.seed);
+    const entry = new BridgedAccessory(this.accessoryUUID(identity.seed), identity.anchor, sensor, this.logger, this.unitSystem, this.zoneSettings, names);
     for (const [sensorId, placedKey] of this.placements) {
       const waiting = this.sensors.get(sensorId);
       if (placedKey === key && waiting && waiting !== sensor) {

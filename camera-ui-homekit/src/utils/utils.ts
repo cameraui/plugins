@@ -300,6 +300,11 @@ export function shownName(name: string): string {
   return shorten(name, (text) => text.length <= NAME_LENGTH);
 }
 
+export function withEntry<T>(record: Record<string, T> | undefined, id: string, value: T | undefined): Record<string, T> {
+  const { [id]: _previous, ...others } = record ?? {};
+  return value ? { ...others, [id]: value } : others;
+}
+
 function shorten(name: string, fits: (text: string) => boolean): string {
   let shortened = '';
   for (const char of name) {
