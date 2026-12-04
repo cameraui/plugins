@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from collections.abc import Iterable
 from typing import Any, cast
 
 from camera_ui_ml import (
@@ -17,6 +18,7 @@ from camera_ui_ml import (
     embed_face_images,
     embed_person_images,
     normalize_box,
+    rename_stored_values,
     requested_threshold,
     reset_stored_settings,
     segment_images,
@@ -52,6 +54,7 @@ from camera_ui_sdk import (
 )
 
 from defaults import (
+    AUTO_DEVICE,
     DEFAULT_FACE_DETECTOR,
     DEFAULT_FACE_EMBEDDER,
     DEFAULT_LPD_DETECTOR,
@@ -64,6 +67,9 @@ from defaults import (
     FACE_EMBEDDER_MODELS,
     FACE_EMBEDDERS,
     FACE_LANDMARK_MODEL,
+    GLOBAL_OPTION,
+    LEGACY_AUTO_DEVICE,
+    LEGACY_DEFAULT_OPTION,
     LPD_DETECTOR_MODELS,
     OBJECT_LABELS,
     OBJECT_MODELS,
@@ -77,6 +83,7 @@ from defaults import (
     PERSON_EMBEDDER_MODEL,
     PERSON_EMBEDDER_WIDTH,
     SEGMENTATION_MODELS,
+    global_hint,
     resolve_model,
 )
 from model_manager import NcnnModelManager
@@ -125,11 +132,52 @@ class NCNNPlugin(
     @property
     def storage_schema(self) -> list[JsonSchema]:
         return [
+            self._global_model_setting(
+                "object_model",
+                "Object Model",
+                "YOLO model for object detection",
+                OBJECT_MODELS,
+                DEFAULT_OBJECT_MODEL,
+                "object",
+            ),
+            self._global_model_setting(
+                "face_detector_model",
+                "Face Detector Model",
+                "Face detection model",
+                FACE_DETECTOR_MODELS,
+                DEFAULT_FACE_DETECTOR,
+                "face",
+            ),
+            self._global_model_setting(
+                "plate_detector_model",
+                "Plate Detector Model",
+                "YOLOv9 model for plate detection",
+                LPD_DETECTOR_MODELS,
+                DEFAULT_LPD_DETECTOR,
+                "lpd",
+            ),
+            self._global_model_setting(
+                "ocr_model",
+                "OCR Model",
+                "CCT model for plate text recognition",
+                OCR_MODELS,
+                DEFAULT_OCR,
+                "lpd",
+            ),
+            self._global_model_setting(
+                "segmentation_model",
+                "Segmentation Model",
+                "Model that outlines people, vehicles and animals",
+                SEGMENTATION_MODELS,
+                DEFAULT_SEGMENTATION_MODEL,
+                "segmenter",
+            ),
             {
                 "type": "string",
                 "key": "face_embedder_model",
+                "group": "Models",
                 "title": "Face Embedding Model",
-                "description": "Model that turns a face into a vector, shared by every camera. Changing it means the enrolled faces are embedded again.",
+                "description": f"Model that turns a face into a vector (Default: {DEFAULT_FACE_EMBEDDER}), shared by every camera. Changing it means the enrolled faces are embedded again.",
                 "enum": [DEFAULT_OPTION, *FACE_EMBEDDER_MODELS],
                 "store": True,
                 "defaultValue": DEFAULT_OPTION,
@@ -139,6 +187,7 @@ class NCNNPlugin(
             {
                 "type": "boolean",
                 "key": "use_vulkan",
+                "group": "Hardware",
                 "title": "Use Vulkan (GPU)",
                 "description": (
                     "Run inference on the GPU via Vulkan when available; falls back to CPU otherwise. "
@@ -151,19 +200,21 @@ class NCNNPlugin(
             {
                 "type": "string",
                 "key": "vulkan_device",
+                "group": "Hardware",
                 "title": "Vulkan Device",
                 "description": (
                     "Which Vulkan GPU runs inference on multi-GPU systems. "
                     + ("; ".join(f"{i}: {name}" for i, name in gpu_devices()) or "No Vulkan GPU detected.")
                 ),
-                "enum": ["auto", *[str(i) for i, _ in gpu_devices()]],
+                "enum": [AUTO_DEVICE, *[str(i) for i, _ in gpu_devices()]],
                 "store": True,
-                "defaultValue": "auto",
+                "defaultValue": AUTO_DEVICE,
                 "onSet": self._on_vulkan_change,
             },
             {
                 "type": "string",
                 "key": "active_hardware",
+                "group": "Hardware",
                 "title": "Active Hardware",
                 "description": "Hardware currently running inference across loaded models.",
                 "readonly": True,
@@ -181,6 +232,7 @@ class NCNNPlugin(
             {
                 "type": "button",
                 "key": "redownload_models",
+                "group": "Models",
                 "title": "Re-download Models",
                 "description": "Clear the local model cache and download the latest models again.",
                 "onSet": self._redownload_models,
@@ -188,6 +240,10 @@ class NCNNPlugin(
         ]
 
     async def configureCameras(self, cameras: list[CameraDevice]) -> None:
+        # the first call with the plugin storage loaded, before any model loads
+        await rename_stored_values(
+            self.storage, {LEGACY_DEFAULT_OPTION: DEFAULT_OPTION, LEGACY_AUTO_DEVICE: AUTO_DEVICE}
+        )
         for camera in cameras:
             await self._add_sensors(camera)
 
@@ -346,10 +402,10 @@ class NCNNPlugin(
                 "type": "string",
                 "key": "model",
                 "title": "Model",
-                "description": "YOLO model for testing",
+                "description": f"YOLO model for testing. {global_hint(self.object_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *OBJECT_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *OBJECT_MODELS],
                 "store": False,
             },
         ]
@@ -357,7 +413,7 @@ class NCNNPlugin(
     async def testObjectDetection(
         self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
     ) -> ObjectDetectionPluginResponse | None:
-        model_name: str = resolve_model(config.get("model"), DEFAULT_OBJECT_MODEL)
+        model_name: str = resolve_model(config.get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -366,7 +422,7 @@ class NCNNPlugin(
     async def detectObjects(
         self, frame: VideoFrameData, config: dict[str, Any] | None = None
     ) -> ObjectDetectionPluginResponse | None:
-        model_name = resolve_model((config or {}).get("model"), DEFAULT_OBJECT_MODEL)
+        model_name = resolve_model((config or {}).get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -389,10 +445,10 @@ class NCNNPlugin(
                 "type": "string",
                 "key": "detector_model",
                 "title": "Detector Model",
-                "description": "Face detection model for testing",
+                "description": f"Face detection model for testing. {global_hint(self.face_detector_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *FACE_DETECTOR_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *FACE_DETECTOR_MODELS],
                 "store": False,
             },
         ]
@@ -400,7 +456,7 @@ class NCNNPlugin(
     async def testFaceDetection(
         self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
     ) -> FaceDetectionPluginResponse | None:
-        detector_name: str = resolve_model(config.get("detector_model"), DEFAULT_FACE_DETECTOR)
+        detector_name: str = resolve_model(config.get("detector_model"), self.face_detector_model())
 
         detector = await self.get_face_detector(detector_name)
         if not detector.initialized:
@@ -411,7 +467,7 @@ class NCNNPlugin(
         self, frame: VideoFrameData, config: dict[str, Any] | None = None
     ) -> FaceDetectionPluginResponse | None:
         cfg = config or {}
-        detector_name = resolve_model(cfg.get("detector_model"), DEFAULT_FACE_DETECTOR)
+        detector_name = resolve_model(cfg.get("detector_model"), self.face_detector_model())
 
         detector = await self.get_face_detector(detector_name)
         if not detector.initialized:
@@ -442,20 +498,20 @@ class NCNNPlugin(
                 "type": "string",
                 "key": "detector_model",
                 "title": "Detector Model",
-                "description": "YOLOv9 model for plate detection testing",
+                "description": f"YOLOv9 model for plate detection testing. {global_hint(self.plate_detector_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *LPD_DETECTOR_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *LPD_DETECTOR_MODELS],
                 "store": False,
             },
             {
                 "type": "string",
                 "key": "ocr_model",
                 "title": "OCR Model",
-                "description": "CCT model for plate text recognition testing",
+                "description": f"CCT model for plate text recognition testing. {global_hint(self.ocr_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *OCR_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *OCR_MODELS],
                 "store": False,
             },
         ]
@@ -463,8 +519,8 @@ class NCNNPlugin(
     async def testLicensePlateDetection(
         self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
     ) -> LicensePlateDetectionPluginResponse | None:
-        detector_name: str = resolve_model(config.get("detector_model"), DEFAULT_LPD_DETECTOR)
-        ocr_name: str = resolve_model(config.get("ocr_model"), DEFAULT_OCR)
+        detector_name: str = resolve_model(config.get("detector_model"), self.plate_detector_model())
+        ocr_name: str = resolve_model(config.get("ocr_model"), self.ocr_model())
 
         detector = await self.get_plate_detector(detector_name)
         ocr = await self.get_ocr(ocr_name)
@@ -476,8 +532,8 @@ class NCNNPlugin(
         self, frame: VideoFrameData, config: dict[str, Any] | None = None
     ) -> LicensePlateDetectionPluginResponse | None:
         cfg = config or {}
-        detector_name = resolve_model(cfg.get("detector_model"), DEFAULT_LPD_DETECTOR)
-        ocr_name = resolve_model(cfg.get("ocr_model"), DEFAULT_OCR)
+        detector_name = resolve_model(cfg.get("detector_model"), self.plate_detector_model())
+        ocr_name = resolve_model(cfg.get("ocr_model"), self.ocr_model())
 
         detector = await self.get_plate_detector(detector_name)
         ocr = await self.get_ocr(ocr_name)
@@ -510,6 +566,21 @@ class NCNNPlugin(
     def face_embedder_space(self) -> str:
         return resolve_model(self.storage.values.get("face_embedder_model"), DEFAULT_FACE_EMBEDDER)
 
+    def object_model(self) -> str:
+        return resolve_model(self.storage.values.get("object_model"), DEFAULT_OBJECT_MODEL)
+
+    def face_detector_model(self) -> str:
+        return resolve_model(self.storage.values.get("face_detector_model"), DEFAULT_FACE_DETECTOR)
+
+    def plate_detector_model(self) -> str:
+        return resolve_model(self.storage.values.get("plate_detector_model"), DEFAULT_LPD_DETECTOR)
+
+    def ocr_model(self) -> str:
+        return resolve_model(self.storage.values.get("ocr_model"), DEFAULT_OCR)
+
+    def segmentation_model(self) -> str:
+        return resolve_model(self.storage.values.get("segmentation_model"), DEFAULT_SEGMENTATION_MODEL)
+
     async def _on_face_embedder_change(self, new_model: str, _old_model: str) -> None:
         if new_model == _old_model:
             return
@@ -527,10 +598,10 @@ class NCNNPlugin(
                 "type": "string",
                 "key": "embedder_model",
                 "title": "Recognition Model",
-                "description": "Face recognition model for testing",
+                "description": f"Face recognition model for testing. {global_hint(self.face_embedder_space())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *FACE_EMBEDDER_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *FACE_EMBEDDER_MODELS],
                 "store": False,
             },
         ]
@@ -567,10 +638,10 @@ class NCNNPlugin(
                 "type": "string",
                 "key": "model",
                 "title": "Model",
-                "description": "Segmentation model for testing",
+                "description": f"Segmentation model for testing. {global_hint(self.segmentation_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *SEGMENTATION_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *SEGMENTATION_MODELS],
                 "store": False,
             },
         ]
@@ -578,13 +649,41 @@ class NCNNPlugin(
     async def segmentImages(
         self, images: list[SegmentationImage], config: dict[str, Any] | None = None
     ) -> list[SegmentationPluginResponse | None]:
-        model_name = resolve_model((config or {}).get("model"), DEFAULT_SEGMENTATION_MODEL)
+        model_name = resolve_model((config or {}).get("model"), self.segmentation_model())
         segmenter = await self.get_segmenter(model_name)
         if not segmenter.initialized:
             return [None for _ in images]
 
         results = await segment_images(segmenter, images)
         return [result for result in results]
+
+    def _global_model_setting(
+        self,
+        key: str,
+        title: str,
+        description: str,
+        models: Iterable[str],
+        default_model: str,
+        sensor: str,
+    ) -> JsonSchema:
+        async def on_set(new_model: str, old_model: str) -> None:
+            if new_model == old_model:
+                return
+            await asyncio.gather(*(sensors[sensor].reload() for sensors in self._sensors.values()))
+            self.logger.log(f"{title} changed to {new_model}")
+
+        return {
+            "type": "string",
+            "key": key,
+            "group": "Models",
+            "title": title,
+            "description": f"{description} (Default: {default_model}). Used by every camera set to Global.",
+            "enum": [DEFAULT_OPTION, *models],
+            "store": True,
+            "defaultValue": DEFAULT_OPTION,
+            "required": True,
+            "onSet": on_set,
+        }
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
@@ -638,8 +737,8 @@ class NCNNPlugin(
         return bool(self.storage.values.get("use_vulkan", DEFAULT_USE_VULKAN))
 
     def _resolve_vulkan_device(self) -> int | None:
-        raw = str(self.storage.values.get("vulkan_device", "auto"))
-        if raw == "auto":
+        raw = str(self.storage.values.get("vulkan_device", AUTO_DEVICE))
+        if raw == AUTO_DEVICE:
             return None
         try:
             index = int(raw)

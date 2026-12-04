@@ -10,6 +10,7 @@ from camera_ui_ml import (
     BoxDetector,
     detect_objects_in_image,
     normalize_box,
+    rename_stored_values,
     requested_threshold,
     reset_stored_settings,
 )
@@ -33,8 +34,11 @@ from defaults import (
     DEFAULT_OBJECT_MODEL,
     DEFAULT_OPTION,
     DEFAULT_USE_EDGETPU,
+    GLOBAL_OPTION,
+    LEGACY_DEFAULT_OPTION,
     OBJECT_LABELS,
     OBJECT_MODELS,
+    global_hint,
     resolve_model,
 )
 from model_manager import CoralModelManager
@@ -70,8 +74,21 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
     def storage_schema(self) -> list[JsonSchema]:
         return [
             {
+                "type": "string",
+                "key": "object_model",
+                "group": "Models",
+                "title": "Object Model",
+                "description": f"YOLO model for object detection (Default: {DEFAULT_OBJECT_MODEL}). Used by every camera set to Global.",
+                "enum": [DEFAULT_OPTION, *OBJECT_MODELS],
+                "store": True,
+                "defaultValue": DEFAULT_OPTION,
+                "required": True,
+                "onSet": self._on_object_model_change,
+            },
+            {
                 "type": "boolean",
                 "key": "use_edgetpu",
+                "group": "Hardware",
                 "title": "Use Edge TPU (Coral)",
                 "description": (
                     "Run inference on a Coral Edge TPU when available; falls back to CPU otherwise. "
@@ -84,6 +101,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
             {
                 "type": "string",
                 "key": "device",
+                "group": "Hardware",
                 "title": "Edge TPU Device",
                 "description": (
                     'Which Edge TPU to use when several are attached: "usb", "pci", ":0", ":1" or "usb:0". '
@@ -96,6 +114,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
             {
                 "type": "string",
                 "key": "active_hardware",
+                "group": "Hardware",
                 "title": "Active Hardware",
                 "description": "Hardware currently running inference across loaded models.",
                 "readonly": True,
@@ -113,6 +132,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
             {
                 "type": "button",
                 "key": "redownload_models",
+                "group": "Models",
                 "title": "Re-download Models",
                 "description": "Clear the local model cache and download the latest models again.",
                 "onSet": self._redownload_models,
@@ -120,6 +140,8 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
         ]
 
     async def configureCameras(self, cameras: list[CameraDevice]) -> None:
+        # the first call with the plugin storage loaded, before any model loads
+        await rename_stored_values(self.storage, {LEGACY_DEFAULT_OPTION: DEFAULT_OPTION})
         for camera in cameras:
             await self._add_sensors(camera)
 
@@ -153,10 +175,10 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
                 "type": "string",
                 "key": "model",
                 "title": "Model",
-                "description": "YOLO model for testing",
+                "description": f"YOLO model for testing. {global_hint(self.object_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *OBJECT_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *OBJECT_MODELS],
                 "store": False,
             },
         ]
@@ -164,7 +186,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
     async def testObjectDetection(
         self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
     ) -> ObjectDetectionPluginResponse | None:
-        model_name: str = resolve_model(config.get("model"), DEFAULT_OBJECT_MODEL)
+        model_name: str = resolve_model(config.get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -173,7 +195,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
     async def detectObjects(
         self, frame: VideoFrameData, config: dict[str, Any] | None = None
     ) -> ObjectDetectionPluginResponse | None:
-        model_name = resolve_model((config or {}).get("model"), DEFAULT_OBJECT_MODEL)
+        model_name = resolve_model((config or {}).get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -189,6 +211,9 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
             for cid, conf, box in raw
         ]
         return {"detected": len(detections) > 0, "detections": detections}
+
+    def object_model(self) -> str:
+        return resolve_model(self.storage.values.get("object_model"), DEFAULT_OBJECT_MODEL)
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
@@ -221,6 +246,12 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
             return
         self.logger.log(f"Edge TPU setting changed ({old_value} -> {new_value}); reloading models")
         await self._reload_models()
+
+    async def _on_object_model_change(self, new_model: str, old_model: str) -> None:
+        if new_model == old_model:
+            return
+        await asyncio.gather(*(sensors["object"].reload() for sensors in self._sensors.values()))
+        self.logger.log(f"Object Model changed to {new_model}")
 
     async def _reload_models(self) -> None:
         obj = list(self.object_detectors)

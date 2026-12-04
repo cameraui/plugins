@@ -107,15 +107,23 @@ OCR_INPUT_HEIGHT = 64
 
 CLIP_EMBEDDING_DIM = 512
 
-# auto means CUDA on Linux/Windows x86_64, tensorrt builds and caches an engine on first run
-EXECUTION_PROVIDERS = ["auto", "cpu", "cuda", "tensorrt"]
-DEFAULT_EXECUTION_PROVIDER = "auto"
+# Auto means CUDA on Linux/Windows x86_64, TensorRT builds and caches an engine on first run
+EXECUTION_PROVIDERS = ["Auto", "CPU", "CUDA", "TensorRT"]
+DEFAULT_EXECUTION_PROVIDER = "Auto"
+LEGACY_EXECUTION_PROVIDERS = {provider.lower(): provider for provider in EXECUTION_PROVIDERS}
 
-DEFAULT_OPTION = "default"
+DEFAULT_OPTION = "Default"
+GLOBAL_OPTION = "Global"
+LEGACY_DEFAULT_OPTION = "default"
 
 
 def resolve_model(name: str | None, fallback: str) -> str:
-    return fallback if not name or name == DEFAULT_OPTION else name
+    inherit = (DEFAULT_OPTION, GLOBAL_OPTION, LEGACY_DEFAULT_OPTION)
+    return fallback if not name or name in inherit else name
+
+
+def global_hint(model: str) -> str:
+    return f"Global uses the model from the plugin settings (currently {model})."
 
 
 def clip_family(vision_model: str) -> str:

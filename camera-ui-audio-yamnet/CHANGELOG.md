@@ -1,3 +1,7 @@
+## [1.2.13]
+
+- Minor improvements and bug fixes
+
 ## [1.2.12]
 
 **Needs camera.ui 2.6.0.**

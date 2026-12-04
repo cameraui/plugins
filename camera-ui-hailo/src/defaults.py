@@ -39,8 +39,18 @@ COCO_TO_CLASS: dict[int, int] = {
     23: 2,
 }
 
-DEFAULT_OPTION = "default"
+AUTO_DEVICE = "Auto"
+LEGACY_AUTO_DEVICE = "auto"
+
+DEFAULT_OPTION = "Default"
+GLOBAL_OPTION = "Global"
+LEGACY_DEFAULT_OPTION = "default"
 
 
 def resolve_model(name: str | None, fallback: str) -> str:
-    return fallback if not name or name == DEFAULT_OPTION else name
+    inherit = (DEFAULT_OPTION, GLOBAL_OPTION, LEGACY_DEFAULT_OPTION)
+    return fallback if not name or name in inherit else name
+
+
+def global_hint(model: str) -> str:
+    return f"Global uses the model from the plugin settings (currently {model})."

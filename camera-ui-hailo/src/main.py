@@ -4,7 +4,13 @@ import asyncio
 import shutil
 from typing import Any, cast
 
-from camera_ui_ml import detect_objects_in_image, normalize_box, requested_threshold, reset_stored_settings
+from camera_ui_ml import (
+    detect_objects_in_image,
+    normalize_box,
+    rename_stored_values,
+    requested_threshold,
+    reset_stored_settings,
+)
 from camera_ui_sdk import (
     API_EVENT,
     BasePlugin,
@@ -22,11 +28,16 @@ from camera_ui_sdk import (
 )
 
 from defaults import (
+    AUTO_DEVICE,
     COCO_TO_CLASS,
     DEFAULT_OBJECT_MODEL,
     DEFAULT_OPTION,
+    GLOBAL_OPTION,
+    LEGACY_AUTO_DEVICE,
+    LEGACY_DEFAULT_OPTION,
     OBJECT_LABELS,
     OBJECT_MODELS,
+    global_hint,
     resolve_model,
 )
 from detector import HailoDetector
@@ -59,7 +70,20 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
         return [
             {
                 "type": "string",
+                "key": "object_model",
+                "group": "Models",
+                "title": "Object Model",
+                "description": f"YOLO model for object detection (Default: {DEFAULT_OBJECT_MODEL}). Used by every camera set to Global.",
+                "enum": [DEFAULT_OPTION, *OBJECT_MODELS],
+                "store": True,
+                "defaultValue": DEFAULT_OPTION,
+                "required": True,
+                "onSet": self._on_object_model_change,
+            },
+            {
+                "type": "string",
                 "key": "device_id",
+                "group": "Hardware",
                 "title": "Hailo Device",
                 "description": (
                     "Which Hailo device runs inference when several are installed. "
@@ -69,14 +93,15 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
                         else "No Hailo device detected."
                     )
                 ),
-                "enum": ["auto", *self._device_ids],
+                "enum": [AUTO_DEVICE, *self._device_ids],
                 "store": True,
-                "defaultValue": "auto",
+                "defaultValue": AUTO_DEVICE,
                 "onSet": self._on_device_change,
             },
             {
                 "type": "string",
                 "key": "active_hardware",
+                "group": "Hardware",
                 "title": "Active Hardware",
                 "description": "Hardware currently running inference across loaded models.",
                 "readonly": True,
@@ -94,6 +119,7 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
             {
                 "type": "button",
                 "key": "redownload_models",
+                "group": "Models",
                 "title": "Re-download Models",
                 "description": "Clear the local model cache and download the latest models again.",
                 "onSet": self._redownload_models,
@@ -101,6 +127,10 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
         ]
 
     async def configureCameras(self, cameras: list[CameraDevice]) -> None:
+        # the first call with the plugin storage loaded, before any model loads
+        await rename_stored_values(
+            self.storage, {LEGACY_DEFAULT_OPTION: DEFAULT_OPTION, LEGACY_AUTO_DEVICE: AUTO_DEVICE}
+        )
         for camera in cameras:
             await self._add_sensors(camera)
 
@@ -133,10 +163,10 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
                 "type": "string",
                 "key": "model",
                 "title": "Model",
-                "description": "YOLO model for testing",
+                "description": f"YOLO model for testing. {global_hint(self.object_model())}",
                 "required": True,
-                "defaultValue": DEFAULT_OPTION,
-                "enum": [DEFAULT_OPTION, *OBJECT_MODELS],
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *OBJECT_MODELS],
                 "store": False,
             },
         ]
@@ -144,7 +174,7 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
     async def testObjectDetection(
         self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
     ) -> ObjectDetectionPluginResponse | None:
-        model_name: str = resolve_model(config.get("model"), DEFAULT_OBJECT_MODEL)
+        model_name: str = resolve_model(config.get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -153,7 +183,7 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
     async def detectObjects(
         self, frame: VideoFrameData, config: dict[str, Any] | None = None
     ) -> ObjectDetectionPluginResponse | None:
-        model_name = resolve_model((config or {}).get("model"), DEFAULT_OBJECT_MODEL)
+        model_name = resolve_model((config or {}).get("model"), self.object_model())
         detector = await self.get_object_detector(model_name)
         if not detector.initialized:
             return None
@@ -169,6 +199,9 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
             for cid, conf, box in raw
         ]
         return {"detected": len(detections) > 0, "detections": detections}
+
+    def object_model(self) -> str:
+        return resolve_model(self.storage.values.get("object_model"), DEFAULT_OBJECT_MODEL)
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
@@ -190,14 +223,20 @@ class HailoPlugin(BasePlugin, ObjectDetectionInterface):
         return ", ".join(dict.fromkeys(backends))
 
     def _resolve_device_id(self) -> str | None:
-        raw = str(self.storage.values.get("device_id", "auto"))
-        return raw if raw and raw != "auto" else None
+        raw = str(self.storage.values.get("device_id", AUTO_DEVICE))
+        return raw if raw and raw != AUTO_DEVICE else None
 
     async def _on_device_change(self, new_value: object, old_value: object) -> None:
         if new_value == old_value:
             return
         self.logger.log(f"Hailo device changed ({old_value} -> {new_value}); reloading models")
         await self._reload_models()
+
+    async def _on_object_model_change(self, new_model: str, old_model: str) -> None:
+        if new_model == old_model:
+            return
+        await asyncio.gather(*(sensors["object"].reload() for sensors in self._sensors.values()))
+        self.logger.log(f"Object Model changed to {new_model}")
 
     async def _reload_models(self) -> None:
         obj = list(self.object_detectors)

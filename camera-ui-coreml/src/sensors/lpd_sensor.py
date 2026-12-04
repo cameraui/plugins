@@ -3,7 +3,13 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, TypedDict
 
-from camera_ui_ml import detect_plates, model_runtime, reset_stored_settings
+from camera_ui_ml import (
+    detect_plates,
+    model_runtime,
+    refresh_descriptions,
+    rename_stored_values,
+    reset_stored_settings,
+)
 from camera_ui_sdk import (
     JsonSchema,
     LicensePlateDetectorSensor,
@@ -13,11 +19,11 @@ from camera_ui_sdk import (
 )
 
 from defaults import (
-    DEFAULT_LPD_DETECTOR,
-    DEFAULT_OCR,
-    DEFAULT_OPTION,
+    GLOBAL_OPTION,
+    LEGACY_DEFAULT_OPTION,
     LPD_DETECTOR_MODELS,
     OCR_MODELS,
+    global_hint,
     resolve_model,
 )
 
@@ -52,10 +58,10 @@ class CoreMLLPDSensor(LicensePlateDetectorSensor["LPDStorageValues"]):
                 "type": "string",
                 "key": "detector_model",
                 "title": "Detector Model",
-                "description": "YOLOv9 model for plate detection",
-                "enum": [DEFAULT_OPTION, *LPD_DETECTOR_MODELS],
+                "description": f"YOLOv9 model for plate detection. {global_hint(self._plugin.plate_detector_model())}",
+                "enum": [GLOBAL_OPTION, *LPD_DETECTOR_MODELS],
                 "store": True,
-                "defaultValue": DEFAULT_OPTION,
+                "defaultValue": GLOBAL_OPTION,
                 "required": True,
                 "onSet": self._on_change_detector,
             },
@@ -63,10 +69,10 @@ class CoreMLLPDSensor(LicensePlateDetectorSensor["LPDStorageValues"]):
                 "type": "string",
                 "key": "ocr_model",
                 "title": "OCR Model",
-                "description": "CCT model for plate text recognition",
-                "enum": [DEFAULT_OPTION, *OCR_MODELS],
+                "description": f"CCT model for plate text recognition. {global_hint(self._plugin.ocr_model())}",
+                "enum": [GLOBAL_OPTION, *OCR_MODELS],
                 "store": True,
-                "defaultValue": DEFAULT_OPTION,
+                "defaultValue": GLOBAL_OPTION,
                 "required": True,
                 "onSet": self._on_change_ocr,
             },
@@ -82,24 +88,20 @@ class CoreMLLPDSensor(LicensePlateDetectorSensor["LPDStorageValues"]):
 
     @property
     def modelSpec(self) -> ModelSpec:
-        detector_name = resolve_model(self.storage.values.get("detector_model"), DEFAULT_LPD_DETECTOR)
+        detector_name = self._detector_model()
         size = LPD_DETECTOR_MODELS.get(detector_name, 384)
-        ocr_name = resolve_model(self.storage.values.get("ocr_model"), DEFAULT_OCR)
         return {
             "input": {"width": size, "height": size, "format": "rgb"},
             "triggerLabels": ["vehicle"],
             **model_runtime(
                 (self._plugin.plate_detectors.get(detector_name), "detect"),
-                (self._plugin.ocr_models.get(ocr_name), "ocr"),
+                (self._plugin.ocr_models.get(self._ocr_model()), "ocr"),
             ),
         }
 
     async def detectLicensePlates(self, frames: list[VideoFrameData]) -> list[LicensePlateResult]:
-        detector_name = resolve_model(self.storage.values.get("detector_model"), DEFAULT_LPD_DETECTOR)
-        ocr_name = resolve_model(self.storage.values.get("ocr_model"), DEFAULT_OCR)
-
-        detector = self._plugin.plate_detectors.get(detector_name)
-        ocr = self._plugin.ocr_models.get(ocr_name)
+        detector = self._plugin.plate_detectors.get(self._detector_model())
+        ocr = self._plugin.ocr_models.get(self._ocr_model())
 
         if detector is None or not detector.initialized or ocr is None or not ocr.initialized:
             return [{"detected": False, "detections": []} for _ in frames]
@@ -110,28 +112,33 @@ class CoreMLLPDSensor(LicensePlateDetectorSensor["LPDStorageValues"]):
         pass
 
     async def on_start(self) -> None:
-        detector_name = resolve_model(self.storage.values.get("detector_model"), DEFAULT_LPD_DETECTOR)
-        ocr_name = resolve_model(self.storage.values.get("ocr_model"), DEFAULT_OCR)
+        await rename_stored_values(self.storage, {LEGACY_DEFAULT_OPTION: GLOBAL_OPTION})
+        await self.reload()
+
+    async def reload(self) -> None:
         await asyncio.gather(
-            self._plugin.get_plate_detector(detector_name),
-            self._plugin.get_ocr(ocr_name),
+            self._plugin.get_plate_detector(self._detector_model()),
+            self._plugin.get_ocr(self._ocr_model()),
         )
         self.updateModelSpec()
+        await refresh_descriptions(self.storage, self.storage_schema)
 
     async def _on_change_detector(self, new_model: str, _old_model: str) -> None:
         if new_model != _old_model:
-            resolved = resolve_model(new_model, DEFAULT_LPD_DETECTOR)
-            await self._plugin.get_plate_detector(resolved)
-            self.updateModelSpec()
-            self._logger.log(f"Plate detector changed to {resolved}")
+            await self.reload()
+            self._logger.log(f"Plate detector changed to {self._detector_model()}")
 
     async def _on_change_ocr(self, new_model: str, _old_model: str) -> None:
         if new_model != _old_model:
-            resolved = resolve_model(new_model, DEFAULT_OCR)
-            await self._plugin.get_ocr(resolved)
-            self.updateModelSpec()
-            self._logger.log(f"OCR model changed to {resolved}")
+            await self.reload()
+            self._logger.log(f"OCR model changed to {self._ocr_model()}")
 
     async def _reset_settings(self) -> None:
         await reset_stored_settings(self.storage)
         self._logger.log("Settings reset to defaults")
+
+    def _detector_model(self) -> str:
+        return resolve_model(self.storage.values.get("detector_model"), self._plugin.plate_detector_model())
+
+    def _ocr_model(self) -> str:
+        return resolve_model(self.storage.values.get("ocr_model"), self._plugin.ocr_model())

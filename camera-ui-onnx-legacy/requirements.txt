@@ -1,6 +1,6 @@
 onnxruntime-gpu==1.26.0
 camera-ui-sdk==1.5.2
-camera-ui-ml==1.2.21
+camera-ui-ml==1.2.22
 numpy==2.4.6
 Pillow==13.0.0
 aiohttp==3.14.5

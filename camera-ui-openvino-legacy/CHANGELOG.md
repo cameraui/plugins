@@ -1,3 +1,10 @@
+## [1.3.4]
+
+- **Models can be set once for all cameras.** The plugin settings now have a model for objects, faces, plates, plate reading and segmentation, and every camera set to Global uses it. A camera keeps its own model when you pick one in its detector settings.
+- **Tidier plugin settings.**
+  - Models and hardware have their own tabs
+  - Default starts with a capital letter like the other choices
+
 ## [1.3.3]
 
 **Needs camera.ui 2.6.0.**

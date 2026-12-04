@@ -123,11 +123,18 @@ STATIC_INPUT_SHAPES: dict[str, list[list[int]]] = {
     **{name: [[1, tokens], [1, tokens]] for name, tokens in CLIP_TEXT_MODELS.items()},
 }
 
-DEFAULT_OPTION = "default"
+DEFAULT_OPTION = "Default"
+GLOBAL_OPTION = "Global"
+LEGACY_DEFAULT_OPTION = "default"
 
 
 def resolve_model(name: str | None, fallback: str) -> str:
-    return fallback if not name or name == DEFAULT_OPTION else name
+    inherit = (DEFAULT_OPTION, GLOBAL_OPTION, LEGACY_DEFAULT_OPTION)
+    return fallback if not name or name in inherit else name
+
+
+def global_hint(model: str) -> str:
+    return f"Global uses the model from the plugin settings (currently {model})."
 
 
 def clip_family(vision_model: str) -> str:

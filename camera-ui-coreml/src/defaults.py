@@ -107,11 +107,18 @@ CLIP_EMBEDDING_DIM = 512
 COMPUTE_UNITS = ["ALL", "CPU_AND_NE", "CPU_AND_GPU", "CPU_ONLY"]
 DEFAULT_COMPUTE_UNITS = "ALL"
 
-DEFAULT_OPTION = "default"
+DEFAULT_OPTION = "Default"
+GLOBAL_OPTION = "Global"
+LEGACY_DEFAULT_OPTION = "default"
 
 
 def resolve_model(name: str | None, fallback: str) -> str:
-    return fallback if not name or name == DEFAULT_OPTION else name
+    inherit = (DEFAULT_OPTION, GLOBAL_OPTION, LEGACY_DEFAULT_OPTION)
+    return fallback if not name or name in inherit else name
+
+
+def global_hint(model: str) -> str:
+    return f"Global uses the model from the plugin settings (currently {model})."
 
 
 def clip_family(vision_model: str) -> str:

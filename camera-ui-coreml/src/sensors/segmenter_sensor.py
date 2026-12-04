@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypedDict
 
-from camera_ui_ml import model_runtime, reset_stored_settings, segment_objects
+from camera_ui_ml import (
+    model_runtime,
+    refresh_descriptions,
+    rename_stored_values,
+    reset_stored_settings,
+    segment_objects,
+)
 from camera_ui_sdk import (
     JsonSchema,
     ModelSpec,
@@ -11,7 +17,7 @@ from camera_ui_sdk import (
     SegmenterSensor,
 )
 
-from defaults import DEFAULT_OPTION, DEFAULT_SEGMENTATION_MODEL, SEGMENTATION_MODELS, resolve_model
+from defaults import GLOBAL_OPTION, LEGACY_DEFAULT_OPTION, SEGMENTATION_MODELS, global_hint, resolve_model
 
 if TYPE_CHECKING:
     from camera_ui_sdk import LoggerService
@@ -36,10 +42,10 @@ class CoreMLSegmenterSensor(SegmenterSensor["SegmenterStorageValues"]):
                 "type": "string",
                 "key": "model",
                 "title": "Model",
-                "description": "Model that outlines people, vehicles and animals",
-                "enum": [DEFAULT_OPTION, *SEGMENTATION_MODELS],
+                "description": f"Model that outlines people, vehicles and animals. {global_hint(self._plugin.segmentation_model())}",
+                "enum": [GLOBAL_OPTION, *SEGMENTATION_MODELS],
                 "store": True,
-                "defaultValue": DEFAULT_OPTION,
+                "defaultValue": GLOBAL_OPTION,
                 "required": True,
                 "onSet": self._on_change_model,
             },
@@ -71,19 +77,22 @@ class CoreMLSegmenterSensor(SegmenterSensor["SegmenterStorageValues"]):
         pass
 
     async def on_start(self) -> None:
+        await rename_stored_values(self.storage, {LEGACY_DEFAULT_OPTION: GLOBAL_OPTION})
+        await self.reload()
+
+    async def reload(self) -> None:
         await self._plugin.get_segmenter(self._model())
         self.updateModelSpec()
+        await refresh_descriptions(self.storage, self.storage_schema)
 
     async def _on_change_model(self, new_model: str, _old_model: str) -> None:
         if new_model != _old_model:
-            resolved = resolve_model(new_model, DEFAULT_SEGMENTATION_MODEL)
-            await self._plugin.get_segmenter(resolved)
-            self.updateModelSpec()
-            self._logger.log(f"Segmentation model changed to {resolved}")
+            await self.reload()
+            self._logger.log(f"Segmentation model changed to {self._model()}")
 
     async def _reset_settings(self) -> None:
         await reset_stored_settings(self.storage)
         self._logger.log("Settings reset to defaults")
 
     def _model(self) -> str:
-        return resolve_model(self.storage.values.get("model"), DEFAULT_SEGMENTATION_MODEL)
+        return resolve_model(self.storage.values.get("model"), self._plugin.segmentation_model())
