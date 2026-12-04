@@ -266,13 +266,14 @@ export class ProtectAccessories {
   }
 
   private createEntry(record: AdoptedSensor, address: ChannelAddress): AdoptedEntry | undefined {
+    const options = { nativeId: record.nativeId, capabilities: record.capabilities, propertySpecs: record.propertySpecs };
     if (record.type === SensorType.SecuritySystem) {
-      const sensor = new ProtectAlarm(this.context, () => this.profiles, record.name, { nativeId: record.nativeId });
+      const sensor = new ProtectAlarm(this.context, () => this.profiles, record.name, options);
       return { address, sensor };
     }
-    if (address.kind === CPU_TEMPERATURE_KIND) return { address, sensor: new TemperatureInfo(record.name, { nativeId: record.nativeId }) };
-    if (address.kind === USER_KIND) return { address, sensor: new PresenceSensor(record.name, { nativeId: record.nativeId }) };
-    const created = createDeviceSensor(record.type, address, record.name, this.context);
+    if (address.kind === CPU_TEMPERATURE_KIND) return { address, sensor: new TemperatureInfo(record.name, options) };
+    if (address.kind === USER_KIND) return { address, sensor: new PresenceSensor(record.name, options) };
+    const created = createDeviceSensor(record.type, address, record.name, options, this.context);
     if (!created) {
       this.context.logger.warn(`Adopted sensor "${record.name}" is no UniFi Protect device this plugin knows, it stays disconnected`);
       return undefined;

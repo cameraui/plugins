@@ -227,8 +227,7 @@ export function hasChannel(device: ProtectDevice, address: ChannelAddress): bool
   return deviceChannels(device).some((channel) => channel.kind === address.kind && channel.channel === address.channel);
 }
 
-export function createDeviceSensor(type: SensorType, address: ChannelAddress, name: string, context: ControlContext): DeviceSensor | undefined {
-  const options = { nativeId: nativeId(address) };
+export function createDeviceSensor(type: SensorType, address: ChannelAddress, name: string, options: SensorOptions, context: ControlContext): DeviceSensor | undefined {
   const state = (device: ProtectDevice): ChannelState => channelState(device, address);
 
   if (type in BINARY_SENSORS) {

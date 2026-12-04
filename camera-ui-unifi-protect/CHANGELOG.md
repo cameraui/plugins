@@ -1,5 +1,8 @@
 ## [0.1.1]
 
+**Needs camera.ui 2.6.1.**
+
+- **Adopted chimes and alarms keep their tones and modes after a restart.** Until Protect was connected again, a chime came without its tones and an alarm with every mode, and Home reloaded them.
 - **PTZ cameras from other makers move.** For a camera Protect adopted through ONVIF, the joystick now shows and turns and zooms the camera at the one speed Protect uses for it.
 - **Go to home no longer ends with Not applied.** It showed on every PTZ camera, even when the camera had moved.
 
