@@ -10,7 +10,7 @@ const __dirname = dirname(__filename);
 
 function runsHere(fullPath: string): boolean {
   const { os, cpu } = JSON.parse(readFileSync(resolve(fullPath, 'package.json'), 'utf8')) as { os?: string[]; cpu?: string[] };
-  return (!os || os.includes(process.platform)) && (!cpu || cpu.includes(process.arch));
+  return (!os?.length || os.includes(process.platform)) && (!cpu?.length || cpu.includes(process.arch));
 }
 
 function runCommandsInDirectory(directoryPath: string) {
