@@ -1,3 +1,9 @@
+## [2.2.1]
+
+**Needs camera.ui 2.6.1.**
+
+- **Adopted lights, batteries and robot vacuums keep what they offer after a restart.** Until the Eufy account was connected again, a light came without its brightness, a battery without its charging state and a vacuum without its suction levels, and Home reloaded them.
+
 ## [2.2.0]
 
 **Needs camera.ui 2.6.0.**

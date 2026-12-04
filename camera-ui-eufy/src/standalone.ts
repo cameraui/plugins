@@ -128,7 +128,7 @@ export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerServ
   const parsed = parseNativeId(record.nativeId);
   if (!parsed) return undefined;
 
-  const options: SensorOptions = { nativeId: record.nativeId, address: parsed.sn };
+  const options: SensorOptions = { nativeId: record.nativeId, address: parsed.sn, capabilities: record.capabilities, propertySpecs: record.propertySpecs };
   const sensor = buildSensor(parsed.kind, record.name, options, logger);
   sensor.setSourceState('unavailable');
   return new StandaloneSensor(record.nativeId, parsed.sn, parsed.kind, sensor);

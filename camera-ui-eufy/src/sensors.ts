@@ -161,10 +161,11 @@ export class EufyBatteryInfo extends BatteryInfo implements BindableSensor {
     options?: SensorOptions,
   ) {
     super(name, options);
-    this.capabilities = batteryCapabilities(device);
+    if (device) this.capabilities = batteryCapabilities(device);
   }
 
   public sync(): void {
+    if (!this.device) return;
     const level = batteryLevel(this.device);
     const charging = this.device?.battery?.()?.charging;
     // a standalone battery learns its device only when it binds
@@ -199,10 +200,11 @@ export class EufyLightControl extends LightControl implements BindableSensor {
     options?: SensorOptions,
   ) {
     super(name, options);
-    this.capabilities = lightCapabilities(lightOf(device));
+    if (device) this.capabilities = lightCapabilities(lightOf(device));
   }
 
   public sync(): void {
+    if (!this.device) return;
     const light = this.lightOf(this.device);
     // a light that reports over mqtt learns its brightness with its first report
     const capabilities = lightCapabilities(light);
@@ -556,6 +558,7 @@ export class EufyVacuumControl extends VacuumControl implements BindableSensor {
   }
 
   public sync(): void {
+    if (!this.device) return;
     this.offerCommands();
     const activity = VACUUM_ACTIVITIES[this.device?.vacuumClean?.()?.activity ?? ''];
     if (activity) this.setActivity(activity);
