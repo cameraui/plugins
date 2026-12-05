@@ -1,7 +1,7 @@
 {
   "displayName": "UniFi Protect",
   "name": "@camera.ui/camera-ui-unifi-protect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Integrates the cameras and doorbells of a UniFi Protect console into camera.ui, with live streams, snapshots, two-way audio, and motion, smart detection, audio and doorbell events.",
   "author": "seydx (https://github.com/cameraui/plugins)",
   "main": "./bundle/dist/index.js",
