@@ -116,6 +116,20 @@ DEFAULT_OPTION = "Default"
 GLOBAL_OPTION = "Global"
 LEGACY_DEFAULT_OPTION = "default"
 
+# a feature's provider setting, Global follows the plugin-wide Execution Provider
+FEATURE_PROVIDERS = [GLOBAL_OPTION, "CPU", "CUDA", "TensorRT"]
+
+MODEL_FEATURES: dict[str, str] = {
+    **dict.fromkeys(OBJECT_MODELS, "object"),
+    **dict.fromkeys(FACE_DETECTOR_MODELS, "face"),
+    **dict.fromkeys([spec.model for spec in FACE_EMBEDDERS.values()], "face_recognition"),
+    FACE_LANDMARK_MODEL: "face_recognition",
+    **dict.fromkeys([*LPD_DETECTOR_MODELS, *OCR_MODELS], "license_plates"),
+    PERSON_EMBEDDER_MODEL: "person_reid",
+    **dict.fromkeys(SEGMENTATION_MODELS, "segmentation"),
+    **dict.fromkeys([*CLIP_VISION_MODELS, *CLIP_TEXT_MODELS], "clip"),
+}
+
 
 def resolve_model(name: str | None, fallback: str) -> str:
     inherit = (DEFAULT_OPTION, GLOBAL_OPTION, LEGACY_DEFAULT_OPTION)

@@ -36,7 +36,7 @@ class OnnxModelManager(BaseModelManager):
         self,
         storage_path: str,
         logger: LoggerService,
-        get_provider_lists: Callable[[], list[ProviderList]],
+        get_provider_lists: Callable[[str], list[ProviderList]],
     ) -> None:
         super().__init__(storage_path, logger, model_version)
         self._get_provider_lists = get_provider_lists
@@ -56,13 +56,13 @@ class OnnxModelManager(BaseModelManager):
         }
 
     async def build_backend(self, model_name: str, paths: Mapping[str, str]) -> InferenceBackend:
-        sessions = await asyncio.to_thread(self._build_sessions, paths["model"])
+        sessions = await asyncio.to_thread(self._build_sessions, model_name, paths["model"])
         active = sessions[0].get_providers()
         self.logger.success(f"Loaded model: {model_name} ({active[0] if active else 'CPUExecutionProvider'})")
         return OnnxBackend(sessions)
 
-    def _build_sessions(self, path: str) -> list[Any]:
-        provider_lists = self._get_provider_lists() or [["CPUExecutionProvider"]]
+    def _build_sessions(self, model_name: str, path: str) -> list[Any]:
+        provider_lists = self._get_provider_lists(model_name) or [["CPUExecutionProvider"]]
         return [self._create_session(path, list(providers)) for providers in provider_lists]
 
     def _create_session(self, path: str, providers: list[Any]) -> Any:

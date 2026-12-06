@@ -2,6 +2,9 @@
 
 - **Features you don't use can stay unloaded.** The plugin settings have a Features tab to turn off face recognition, license plates, person re-ID, segmentation and CLIP semantic search. A feature that is off loads none of its models, which saves GPU memory, and turning it off frees the memory right away.
 - Changing the Execution Provider or downloading the models again frees the old models' GPU memory before the new ones load.
+- **Execution provider per feature.** The Hardware tab has a provider for each feature (object, face, face recognition, license plates, person re-ID, segmentation, CLIP). Global follows the Execution Provider setting; pick CPU, CUDA or TensorRT to run, say, CLIP and person re-ID on the CPU and detection on the GPU. Changing one reloads only that feature's models.
+- **GPU Memory Limit.** An optional cap in MB for CUDA. It limits each model session's memory arena, not the plugin's total.
+- **GPU memory in the Hardware tab**, next to Active Hardware: what this plugin uses and what is free on each GPU, read from nvidia-smi. Shows Unavailable without it.
 
 ## [1.3.4]
 

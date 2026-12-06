@@ -77,10 +77,12 @@ from defaults import (
     FACE_EMBEDDER_MODELS,
     FACE_EMBEDDERS,
     FACE_LANDMARK_MODEL,
+    FEATURE_PROVIDERS,
     GLOBAL_OPTION,
     LEGACY_DEFAULT_OPTION,
     LEGACY_EXECUTION_PROVIDERS,
     LPD_DETECTOR_MODELS,
+    MODEL_FEATURES,
     OBJECT_MODELS,
     OCR_ALPHABET,
     OCR_INPUT_HEIGHT,
@@ -98,6 +100,7 @@ from defaults import (
     global_hint,
     resolve_model,
 )
+from gpu_memory import gpu_memory_summary
 from model_manager import OnnxModelManager, ProviderList
 from sensors.clip_sensor import ONNXClipSensor
 from sensors.face_embedder_sensor import ONNXFaceEmbedderSensor
@@ -253,6 +256,28 @@ class ONNXPlugin(
                 "required": True,
                 "onSet": self._on_provider_change,
             },
+            self._feature_provider_setting("object", "object", "Object Detection"),
+            self._feature_provider_setting("face", "face", "Face Detection"),
+            self._feature_provider_setting("face_recognition", "faceEmbedder", "Face Recognition"),
+            self._feature_provider_setting("license_plates", "lpd", "License Plates"),
+            self._feature_provider_setting("person_reid", "personEmbedder", "Person Re-ID"),
+            self._feature_provider_setting("segmentation", "segmenter", "Segmentation"),
+            self._feature_provider_setting("clip", "clip", "CLIP Semantic Search"),
+            {
+                "type": "number",
+                "key": "gpu_mem_limit",
+                "group": "Hardware",
+                "title": "GPU Memory Limit (MB)",
+                "description": (
+                    "Caps the CUDA memory arena of each model session, not the plugin's total: every "
+                    "model, and every device in CUDA Device IDs, gets its own arena up to this size. "
+                    "A model that needs more fails to run instead of starving other GPU users. "
+                    "Empty means no limit."
+                ),
+                "minimum": 0,
+                "store": True,
+                "onSet": self._on_provider_change,
+            },
             {
                 "type": "string",
                 "key": "device_ids",
@@ -275,6 +300,16 @@ class ONNXPlugin(
                 "readonly": True,
                 "store": False,
                 "onGet": self._active_hardware,
+            },
+            {
+                "type": "string",
+                "key": "gpu_memory",
+                "group": "Hardware",
+                "title": "GPU Memory",
+                "description": "GPU memory this plugin uses, and what is free on each GPU (from nvidia-smi).",
+                "readonly": True,
+                "store": False,
+                "onGet": self._gpu_memory,
             },
             {
                 "type": "button",
@@ -934,8 +969,34 @@ class ONNXPlugin(
             "onSet": on_set,
         }
 
+    def _feature_provider_setting(self, feature: str, sensor: str, title: str) -> JsonSchema:
+        async def on_set(new_value: str, old_value: str) -> None:
+            if new_value == old_value:
+                return
+            self._warned_provider = None
+            # only this feature's models reload, the sensors load them again on every camera
+            await self._unload_feature(feature)
+            sensors = [cam[sensor] for cam in self._sensors.values()]
+            await asyncio.gather(*(s.on_start() for s in sensors), return_exceptions=True)
+            self.logger.log(f"{title} execution provider changed ({old_value} -> {new_value})")
+
+        return {
+            "type": "string",
+            "key": f"provider_{feature}",
+            "group": "Hardware",
+            "title": f"{title} Provider",
+            "description": f"Execution provider for the {title} models. Global uses the Execution Provider setting.",
+            "enum": FEATURE_PROVIDERS,
+            "store": True,
+            "defaultValue": GLOBAL_OPTION,
+            "required": True,
+            "onSet": on_set,
+        }
+
     async def _unload_feature(self, feature: str) -> None:
         by_feature: dict[str, list[dict[str, Any]]] = {
+            "object": [self.object_detectors],
+            "face": [self.face_detectors],
             "face_recognition": [self.face_embedders, self.face_landmarkers],
             "license_plates": [self.plate_detectors, self.ocr_models],
             "person_reid": [self.person_embedders],
@@ -1003,23 +1064,35 @@ class ONNXPlugin(
             return "No models loaded yet"
         return ", ".join(dict.fromkeys(backends))
 
+    async def _gpu_memory(self) -> str:
+        return await gpu_memory_summary()
+
     def _device_ids(self) -> list[int]:
         raw = str(self.storage.values.get("device_ids", "0"))
         ids = [int(part.strip()) for part in raw.split(",") if part.strip().isdigit()]
         return ids or [0]
 
-    @staticmethod
-    def _cuda_options(device_id: int) -> dict[str, Any]:
-        return {
+    def _cuda_options(self, device_id: int) -> dict[str, Any]:
+        options: dict[str, Any] = {
             "device_id": device_id,
             "cudnn_conv_algo_search": "HEURISTIC",
             "cudnn_conv_use_max_workspace": "1",
             # one session per model, power-of-two arena growth wastes GPU memory
             "arena_extend_strategy": "kSameAsRequested",
         }
+        limit_mb = self.storage.values.get("gpu_mem_limit")
+        if isinstance(limit_mb, int | float) and not isinstance(limit_mb, bool) and limit_mb > 0:
+            options["gpu_mem_limit"] = int(limit_mb * 1024 * 1024)
+        return options
 
-    def _resolve_provider_lists(self) -> list[ProviderList]:
-        pref = self.storage.values.get("execution_provider", DEFAULT_EXECUTION_PROVIDER)
+    def _provider_pref(self, model_name: str) -> str:
+        pref = self.storage.values.get(f"provider_{MODEL_FEATURES.get(model_name)}")
+        if pref in FEATURE_PROVIDERS and pref != GLOBAL_OPTION:
+            return str(pref)
+        return str(self.storage.values.get("execution_provider", DEFAULT_EXECUTION_PROVIDER))
+
+    def _resolve_provider_lists(self, model_name: str = "") -> list[ProviderList]:
+        pref = self._provider_pref(model_name)
         system = platform.system()
         machine = platform.machine()
         available: set[str] = set(ort.get_available_providers())
