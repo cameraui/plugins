@@ -59,20 +59,33 @@ class OnnxBackend(InferenceBackend):
         return self._device
 
     async def infer(self, inputs: Sequence[Any]) -> Outputs:
-        return await asyncio.get_event_loop().run_in_executor(self._executor, self._run, list(inputs))
+        try:
+            return await asyncio.get_event_loop().run_in_executor(self._executor, self._run, list(inputs))
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if self._sessions or (task is not None and task.cancelling()):
+                raise
+            # close() cancelled the queued call: raise what an infer after close always raised, not CancelledError
+            raise RuntimeError("model closed") from None
 
     def close(self) -> None:
-        self._executor.shutdown(wait=False)
+        self._executor.shutdown(wait=False, cancel_futures=True)
         # the executor's initializer keeps self in a cycle, drop the sessions so their GPU memory frees now
         self._sessions = []
         self._by_thread.clear()
 
     def _bind_thread(self) -> None:
+        if not self._sessions:
+            return
         index = next(self._counter) % len(self._sessions)
         self._by_thread[threading.current_thread().name] = self._sessions[index]
 
     def _run(self, inputs: list[Any]) -> Outputs:
-        session = self._by_thread.get(threading.current_thread().name, self._sessions[0])
+        session = self._by_thread.get(threading.current_thread().name)
+        if session is None:
+            if not self._sessions:
+                raise RuntimeError("model closed")
+            session = self._sessions[0]
         feed = dict(zip(self._input_names, inputs, strict=False))
         outputs: list[Any] = session.run(None, feed)
         return outputs
