@@ -63,6 +63,9 @@ class OnnxBackend(InferenceBackend):
 
     def close(self) -> None:
         self._executor.shutdown(wait=False)
+        # the executor's initializer keeps self in a cycle, drop the sessions so their GPU memory frees now
+        self._sessions = []
+        self._by_thread.clear()
 
     def _bind_thread(self) -> None:
         index = next(self._counter) % len(self._sessions)

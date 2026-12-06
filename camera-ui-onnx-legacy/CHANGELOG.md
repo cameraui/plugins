@@ -1,3 +1,8 @@
+## [1.3.5]
+
+- **Features you don't use can stay unloaded.** The plugin settings have a Features tab to turn off face recognition, license plates, person re-ID, segmentation and CLIP semantic search. A feature that is off loads none of its models, which saves GPU memory, and turning it off frees the memory right away.
+- Changing the Execution Provider or downloading the models again frees the old models' GPU memory before the new ones load.
+
 ## [1.3.4]
 
 - **Models can be set once for all cameras.** The plugin settings now have a model for objects, faces, plates, plate reading and segmentation, and every camera set to Global uses it. A camera keeps its own model when you pick one in its detector settings.

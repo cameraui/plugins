@@ -206,6 +206,36 @@ class ONNXPlugin(
                 "required": True,
                 "onSet": self._on_face_embedder_change,
             },
+            self._feature_setting(
+                "face_recognition",
+                "faceEmbedder",
+                "Face Recognition",
+                "Load the face recognition and face landmark models. Faces are still detected when off.",
+            ),
+            self._feature_setting(
+                "license_plates",
+                "lpd",
+                "License Plates",
+                "Load the plate detector and plate reading (OCR) models.",
+            ),
+            self._feature_setting(
+                "person_reid",
+                "personEmbedder",
+                "Person Re-ID",
+                "Load the person re-identification model, used to find people by their clothing.",
+            ),
+            self._feature_setting(
+                "segmentation",
+                "segmenter",
+                "Segmentation",
+                "Load the segmentation model, used to outline what you click in the player.",
+            ),
+            self._feature_setting(
+                "clip",
+                "clip",
+                "CLIP Semantic Search",
+                "Load the CLIP vision and text models for semantic search. The largest models in this plugin.",
+            ),
             {
                 "type": "string",
                 "key": "execution_provider",
@@ -319,6 +349,8 @@ class ONNXPlugin(
                 normalize=spec.normalize,
                 aligned=spec.aligned,
             )
+            if not self.feature_enabled("face_recognition"):
+                return embedder
             self.face_embedders[space] = embedder
             try:
                 await embedder.initialize(spec.model)
@@ -333,6 +365,8 @@ class ONNXPlugin(
         landmarker = self.face_landmarkers.get(FACE_LANDMARK_MODEL)
         if not landmarker:
             landmarker = LandmarkDetector(self.model_manager, self.logger)
+            if not self.feature_enabled("face_recognition"):
+                return landmarker
             self.face_landmarkers[FACE_LANDMARK_MODEL] = landmarker
             try:
                 await landmarker.initialize(FACE_LANDMARK_MODEL)
@@ -352,6 +386,8 @@ class ONNXPlugin(
                 width=PERSON_EMBEDDER_WIDTH,
                 height=PERSON_EMBEDDER_HEIGHT,
             )
+            if not self.feature_enabled("person_reid"):
+                return embedder
             self.person_embedders[PERSON_EMBEDDER_MODEL] = embedder
             try:
                 await embedder.initialize(PERSON_EMBEDDER_MODEL)
@@ -366,6 +402,8 @@ class ONNXPlugin(
         segmenter = self.segmenters.get(model_name)
         if not segmenter:
             segmenter = Segmenter(self.model_manager, self.logger)
+            if not self.feature_enabled("segmentation"):
+                return segmenter
             self.segmenters[model_name] = segmenter
             try:
                 await segmenter.initialize(model_name)
@@ -386,6 +424,8 @@ class ONNXPlugin(
                 parse="end2end",
                 threshold=0.25,
             )
+            if not self.feature_enabled("license_plates"):
+                return detector
             self.plate_detectors[model_name] = detector
             try:
                 await detector.initialize(model_name)
@@ -408,6 +448,8 @@ class ONNXPlugin(
                 alphabet=OCR_ALPHABET,
                 pad_char=OCR_PAD_CHAR,
             )
+            if not self.feature_enabled("license_plates"):
+                return ocr
             self.ocr_models[model_name] = ocr
             try:
                 await ocr.initialize(model_name)
@@ -422,6 +464,8 @@ class ONNXPlugin(
         encoder = self.clip_encoders.get(model_name)
         if not encoder:
             encoder = ClipEncoder(self.model_manager, self.logger, embedding_model=clip_family(model_name))
+            if not self.feature_enabled("clip"):
+                return encoder
             self.clip_encoders[model_name] = encoder
             try:
                 await encoder.initialize(model_name, clip_text_for(model_name))
@@ -862,6 +906,49 @@ class ONNXPlugin(
             "required": True,
             "onSet": on_set,
         }
+
+    def feature_enabled(self, feature: str) -> bool:
+        return self.storage.values.get(f"enable_{feature}") is not False
+
+    def _feature_setting(self, feature: str, sensor: str, title: str, description: str) -> JsonSchema:
+        async def on_set(enabled: bool, was_enabled: bool) -> None:
+            if enabled == was_enabled:
+                return
+            sensors = [cam[sensor] for cam in self._sensors.values()]
+            if enabled:
+                await asyncio.gather(*(s.on_start() for s in sensors), return_exceptions=True)
+            else:
+                await self._unload_feature(feature)
+                for s in sensors:
+                    s.updateModelSpec()
+            self.logger.log(f"{title} {'enabled' if enabled else 'disabled'}")
+
+        return {
+            "type": "boolean",
+            "key": f"enable_{feature}",
+            "group": "Features",
+            "title": title,
+            "description": f"{description} Turn off to keep its models out of memory on every camera.",
+            "store": True,
+            "defaultValue": True,
+            "onSet": on_set,
+        }
+
+    async def _unload_feature(self, feature: str) -> None:
+        by_feature: dict[str, list[dict[str, Any]]] = {
+            "face_recognition": [self.face_embedders, self.face_landmarkers],
+            "license_plates": [self.plate_detectors, self.ocr_models],
+            "person_reid": [self.person_embedders],
+            "segmentation": [self.segmenters],
+            "clip": [self.clip_encoders],
+        }
+        registries = by_feature[feature]
+        models = [model for registry in registries for model in registry.values()]
+        for registry in registries:
+            registry.clear()
+        await asyncio.gather(*(model.close() for model in models))
+        # the manager caches every backend it built, the closed ones must not be handed out again
+        self.model_manager.reset()
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
