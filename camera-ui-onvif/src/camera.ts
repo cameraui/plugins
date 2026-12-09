@@ -4,7 +4,6 @@ import {
   extractTopicPaths,
   getAllSupportedDetectionTypes,
   getSupportedDetectionTypes,
-  messagePayload,
   Onvif,
   parseAudioEvent,
   parseDetectionEvent,
@@ -147,10 +146,7 @@ export class OnvifCamera {
         JSON.stringify({ hasPTZ: this.capabilities.hasPTZ, hasEvents: this.capabilities.hasEvents, advertisedTypes: this.capabilities.advertisedTypes }),
       );
       const topicSet = this.capabilities.eventProperties?.topicSet;
-      if (topicSet) {
-        this.camera.logger.debug('ONVIF event topics:', extractTopicPaths(topicSet).join(', '));
-        this.camera.logger.debug('ONVIF event topic set:', JSON.stringify(topicSet));
-      }
+      if (topicSet) this.camera.logger.debug('ONVIF event topics:', extractTopicPaths(topicSet).join(', '));
 
       if (this.capabilities.hasPTZ) {
         await this.setupPTZSensor(this.device);
@@ -290,8 +286,7 @@ export class OnvifCamera {
       }
     });
 
-    this.device.events.on('pull', (count: number) => {
-      this.camera.logger.trace(`ONVIF pull returned ${count} message(s)`);
+    this.device.events.on('pull', () => {
       if (this.lastEventErrorMessage) {
         this.camera.logger.log('ONVIF event polling recovered');
         this.lastEventErrorMessage = undefined;
@@ -324,11 +319,8 @@ export class OnvifCamera {
   }
 
   private handleEvent(message: NotificationMessage, capabilities: OnvifCapabilities): void {
-    this.camera.logger.debug('ONVIF event:', message.topic?._, JSON.stringify(messagePayload(message)));
-
     const motionData = parseMotionEvent(message);
     if (motionData) {
-      this.camera.logger.debug(`ONVIF event read as motion, active: ${motionData.isMotion}, classes: ${motionData.classTypes?.join(' ') ?? 'none'}`);
       this.trackDynamicCapability('motion', capabilities);
       if (this.motionSensor) {
         this.motionSensor.handleMotion(motionData);
@@ -340,7 +332,6 @@ export class OnvifCamera {
 
     const detectionData = parseDetectionEvent(message);
     if (detectionData) {
-      this.camera.logger.debug(`ONVIF event read as ${detectionData.category}, detected: ${detectionData.isDetected}`);
       this.trackDynamicCapability(detectionData.category, capabilities);
 
       if (detectionData.category === 'face' && this.faceSensor) {
@@ -360,7 +351,6 @@ export class OnvifCamera {
       this.audioSensor.handleAudio(audioData);
       this.trackDynamicCapability('audio', capabilities);
     }
-    if (!audioData) this.camera.logger.debug(`ONVIF event not read, its topic counts as ${categorizeEvent(message.topic?._ ?? '')}`);
   }
 
   private handleMotionClasses(data: MotionEventData): void {

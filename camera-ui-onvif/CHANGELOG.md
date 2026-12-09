@@ -1,3 +1,7 @@
+## [1.2.13]
+
+- The debug log no longer lists every event the camera sends
+
 ## [1.2.12]
 
 - Person, vehicle and animal detection works on cameras that report them with their motion alarm or as human shape
