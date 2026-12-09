@@ -1,4 +1,5 @@
 import {
+  categorizeClassType,
   categorizeEvent,
   extractTopicPaths,
   getAllSupportedDetectionTypes,
@@ -12,7 +13,7 @@ import {
 import { OnvifAudioSensor, OnvifFaceSensor, OnvifMotionSensor, OnvifObjectSensor, OnvifPTZSensor } from './sensors/index.js';
 
 import type { CameraDevice, DeviceStorage, LoggerService } from '@camera.ui/sdk';
-import type { EventCategory, EventProperties, NotificationMessage } from '@seydx/onvif';
+import type { EventCategory, EventProperties, MotionEventData, NotificationMessage } from '@seydx/onvif';
 
 export interface OnvifStorageValues {
   username: string;
@@ -72,6 +73,7 @@ export class OnvifCamera {
   private faceSensor?: OnvifFaceSensor;
   private audioSensor?: OnvifAudioSensor;
   private dynamicCapabilities = new Set<EventCategory>();
+  private motionClasses = new Set<'person' | 'vehicle' | 'animal'>();
   private eventLoopRunning = false;
   private capabilities?: OnvifCapabilities;
   private lastEventErrorMessage?: string;
@@ -326,11 +328,12 @@ export class OnvifCamera {
 
     const motionData = parseMotionEvent(message);
     if (motionData) {
-      this.camera.logger.debug(`ONVIF event read as motion, active: ${motionData.isMotion}`);
+      this.camera.logger.debug(`ONVIF event read as motion, active: ${motionData.isMotion}, classes: ${motionData.classTypes?.join(' ') ?? 'none'}`);
       this.trackDynamicCapability('motion', capabilities);
       if (this.motionSensor) {
         this.motionSensor.handleMotion(motionData);
       }
+      this.handleMotionClasses(motionData);
 
       return;
     }
@@ -358,6 +361,24 @@ export class OnvifCamera {
       this.trackDynamicCapability('audio', capabilities);
     }
     if (!audioData) this.camera.logger.debug(`ONVIF event not read, its topic counts as ${categorizeEvent(message.topic?._ ?? '')}`);
+  }
+
+  private handleMotionClasses(data: MotionEventData): void {
+    if (!this.objectSensor) return;
+
+    // the motion alarm is one state for all classes, its end ends every class it brought
+    if (!data.isMotion) {
+      for (const category of this.motionClasses) this.objectSensor.handleDetection({ category, isDetected: false });
+      this.motionClasses.clear();
+      return;
+    }
+
+    for (const classType of data.classTypes ?? []) {
+      const category = categorizeClassType(classType);
+      if (category !== 'person' && category !== 'vehicle' && category !== 'animal') continue;
+      this.motionClasses.add(category);
+      this.objectSensor.handleDetection({ category, isDetected: true });
+    }
   }
 
   private trackDynamicCapability(category: EventCategory, capabilities: OnvifCapabilities): void {

@@ -1,6 +1,6 @@
 ## [1.2.12]
 
-- Person detection works on cameras that report people as human shape
+- Person, vehicle and animal detection works on cameras that report them with their motion alarm or as human shape
 - A line crossing or a field intrusion reported by the camera no longer ends a motion
 
 ## [1.2.11]
