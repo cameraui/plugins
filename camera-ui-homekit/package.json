@@ -28,12 +28,12 @@
     "werift": "^0.29.3"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.5",
-    "@camera.ui/sdk": "^1.5.3",
+    "@camera.ui/cli": "^0.2.6",
+    "@camera.ui/sdk": "^1.5.4",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "26.6.11",
     "@typescript-eslint/parser": "^8.74.0",
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "cpy-cli": "^7.0.0",
     "cross-env": "^10.1.0",
     "eslint": "9.39.2",

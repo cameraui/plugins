@@ -1,6 +1,6 @@
 numpy==2.4.6
 opencv-python-headless==5.1.0.95; sys_platform != "darwin"
 opencv-python-headless==5.0.0.93; sys_platform == "darwin"
-camera-ui-sdk==1.5.3
+camera-ui-sdk==1.5.4
 pyopencl==2026.1.5
 siphash24==1.9
