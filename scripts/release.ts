@@ -1,13 +1,10 @@
 import chalk from 'chalk';
 import { execSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const ROOT = resolve(__dirname, '..');
+import { discoverPlugins, ROOT } from './plugins.js';
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-(?:alpha|beta)\.\d+)?$/;
 
@@ -110,14 +107,6 @@ async function confirm(question: string): Promise<boolean> {
   } finally {
     rl.close();
   }
-}
-
-function discoverPlugins(): string[] {
-  return readdirSync(ROOT, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith('camera-ui-'))
-    .map((entry) => entry.name)
-    .filter((name) => existsSync(resolve(ROOT, name, 'package.json')))
-    .sort();
 }
 
 function planPlugin(name: string, spec: string): PluginPlan {

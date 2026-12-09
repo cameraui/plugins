@@ -1,14 +1,11 @@
 import chalk from 'chalk';
 import { execSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { platform } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+import { discoverPlugins, ROOT } from './plugins.js';
 
-const ROOT = resolve(__dirname, '..');
 const IS_WINDOWS = platform() === 'win32';
 
 const SKIP_PYTHON = process.argv.includes('--skip-python');
@@ -29,13 +26,9 @@ function venvPython(): string {
 }
 
 function pluginRequirements(): string[] {
-  const found: string[] = [];
-  for (const entry of readdirSync(ROOT, { withFileTypes: true })) {
-    if (!entry.name.startsWith('camera-ui-')) continue;
-    const req = join(ROOT, entry.name, 'requirements.txt');
-    if (existsSync(req)) found.push(req);
-  }
-  return found;
+  return discoverPlugins()
+    .map((name) => join(ROOT, name, 'requirements.txt'))
+    .filter((req) => existsSync(req));
 }
 
 function setupPython(): void {

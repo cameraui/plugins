@@ -1,11 +1,8 @@
 import chalk from 'chalk';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const ROOT = resolve(__dirname, '..');
+import { discoverPlugins, ROOT } from './plugins.js';
 
 const RAW_BASE = 'https://raw.githubusercontent.com/cameraui/plugins/main';
 
@@ -75,14 +72,6 @@ const DRAFT_PLUGINS = new Set<string>([]);
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif']);
 
-function discoverPlugins(): string[] {
-  return readdirSync(ROOT, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith('camera-ui-'))
-    .map((entry) => entry.name)
-    .filter((name) => existsSync(resolve(ROOT, name, 'package.json')) && !DRAFT_PLUGINS.has(name))
-    .sort();
-}
-
 function firstSentence(description: string): string {
   const text = (description || '').trim();
   const match = text.match(/^(.*?[.!?])(?=\s|$)/);
@@ -144,7 +133,7 @@ function buildEntry(folder: string): { name: string; entry: CatalogEntry } {
 }
 
 async function main(): Promise<void> {
-  const folders = discoverPlugins();
+  const folders = discoverPlugins().filter((name) => !DRAFT_PLUGINS.has(name));
   if (!folders.length) {
     console.error('\r\n', chalk.bgRed.bold(' ERROR '), chalk.red('No camera-ui-* plugins found.'));
     process.exit(1);
