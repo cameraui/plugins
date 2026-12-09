@@ -1,3 +1,8 @@
+## [1.2.12]
+
+- Person detection works on cameras that report people as human shape
+- A line crossing or a field intrusion reported by the camera no longer ends a motion
+
 ## [1.2.11]
 
 **Needs camera.ui 2.6.0.**
