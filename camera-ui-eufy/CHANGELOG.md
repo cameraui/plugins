@@ -1,3 +1,7 @@
+## [2.2.2]
+
+- **Robot vacuums, freeze sensors and tamper sensors can be adopted.** Adopting them failed with `not declared in contract.provides`.
+
 ## [2.2.1]
 
 **Needs camera.ui 2.6.1.**
