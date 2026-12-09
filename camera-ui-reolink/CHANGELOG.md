@@ -1,3 +1,7 @@
+## [1.4.1]
+
+- **Chimes and the tamper sensor show up.** Since 1.4.0 they were not added, and the log showed `Failed to add chime`.
+
 ## [1.4.0]
 
 **Needs camera.ui 2.6.0.**
