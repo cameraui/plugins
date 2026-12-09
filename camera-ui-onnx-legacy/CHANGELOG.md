@@ -1,3 +1,7 @@
+## [1.3.5]
+
+- Changing the Execution Provider or downloading the models again frees the memory of the old models right away
+
 ## [1.3.4]
 
 - **Models can be set once for all cameras.** The plugin settings now have a model for objects, faces, plates, plate reading and segmentation, and every camera set to Global uses it. A camera keeps its own model when you pick one in its detector settings.

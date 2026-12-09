@@ -63,13 +63,20 @@ class OnnxBackend(InferenceBackend):
 
     def close(self) -> None:
         self._executor.shutdown(wait=False)
+        # the executor's initializer holds self, without this the sessions and their gpu memory wait for the cyclic gc
+        self._sessions = []
+        self._by_thread.clear()
 
     def _bind_thread(self) -> None:
+        if not self._sessions:
+            return
         index = next(self._counter) % len(self._sessions)
         self._by_thread[threading.current_thread().name] = self._sessions[index]
 
     def _run(self, inputs: list[Any]) -> Outputs:
-        session = self._by_thread.get(threading.current_thread().name, self._sessions[0])
+        session = self._by_thread.get(threading.current_thread().name)
+        if session is None:
+            raise RuntimeError("model closed")
         feed = dict(zip(self._input_names, inputs, strict=False))
         outputs: list[Any] = session.run(None, feed)
         return outputs
