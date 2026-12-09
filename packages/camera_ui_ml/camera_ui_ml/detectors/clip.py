@@ -54,12 +54,7 @@ class ClipEncoder:
             self._init_task.cancel()
             self._init_task = None
         self.initialized = False
-        if self.vision is not None:
-            self.vision.close()
-            self.vision = None
-        if self.text is not None:
-            self.text.close()
-            self.text = None
+        self._drop_backends()
         self.processor = None
 
     async def embed_image(self, image: NDArray) -> list[float]:
@@ -123,23 +118,33 @@ class ClipEncoder:
             self.logger.log(f"Loading CLIP: {vision_model} + {text_model}...")
             started = time.monotonic()
             self.vision = await self.manager.ensure_backend(vision_model)
+            self.vision_model = vision_model
             self.text = await self.manager.ensure_backend(text_model)
+            self.text_model = text_model
             processor_dir = await self.manager.ensure_clip_processor()
             if processor_dir is None:
                 raise RuntimeError("CLIP processor files are not bundled (clip_processor_files is empty)")
             self.processor = await asyncio.to_thread(CLIPProcessor.from_pretrained, processor_dir)
             if self.closed:
+                self._drop_backends()
                 return
             self.load_ms = round((time.monotonic() - started) * 1000)
-            self.vision_model = vision_model
-            self.text_model = text_model
             self.initialized = True
             self.logger.success(f"Loaded CLIP: {vision_model} + {text_model}")
         except Exception as error:
+            self._drop_backends()
             self.logger.error(f"Failed to initialize CLIP encoder: {error}")
             raise
         finally:
             self._init_task = None
+
+    def _drop_backends(self) -> None:
+        if self.vision is not None and self.vision_model is not None:
+            self.vision = None
+            self.manager.release_backend(self.vision_model)
+        if self.text is not None and self.text_model is not None:
+            self.text = None
+            self.manager.release_backend(self.text_model)
 
     def _vision_input(self, pil: Any) -> NDArray:
         inputs = self.processor(images=pil, return_tensors="np", padding="max_length", truncation=True)

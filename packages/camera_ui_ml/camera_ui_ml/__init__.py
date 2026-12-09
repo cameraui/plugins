@@ -68,6 +68,7 @@ from .preprocess import (
 )
 from .runtime import model_runtime
 from .settings import refresh_descriptions, rename_stored_values, reset_stored_settings
+from .usage import ModelKey, ModelUsage, follow_use, sensor_used
 
 __all__ = [
     "model_runtime",
@@ -123,6 +124,10 @@ __all__ = [
     "refresh_descriptions",
     "rename_stored_values",
     "reset_stored_settings",
+    "ModelKey",
+    "ModelUsage",
+    "follow_use",
+    "sensor_used",
     "detect_clip",
     "embed_faces",
     "embed_face_images",

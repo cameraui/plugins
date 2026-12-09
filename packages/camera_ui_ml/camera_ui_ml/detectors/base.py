@@ -39,27 +39,33 @@ class BaseDetector:
             self._init_task.cancel()
             self._init_task = None
         self.initialized = False
-        if self.backend is not None:
-            self.backend.close()
-            self.backend = None
+        self._drop_backend()
 
     async def _do_initialize(self, model_name: str) -> None:
         try:
             self.logger.log(f"Loading {self.name}: {model_name}...")
             started = time.monotonic()
             self.backend = await self.manager.ensure_backend(model_name)
+            self.model_name = model_name
             if self.closed:
+                self._drop_backend()
                 return
             await self._configure(model_name)
             self.load_ms = round((time.monotonic() - started) * 1000)
-            self.model_name = model_name
             self.initialized = True
             self.logger.success(f"Loaded {self.name}: {model_name}")
         except Exception as error:
+            self._drop_backend()
             self.logger.error(f"Failed to initialize {self.name}: {error}")
             raise
         finally:
             self._init_task = None
+
+    def _drop_backend(self) -> None:
+        if self.backend is None or self.model_name is None:
+            return
+        self.backend = None
+        self.manager.release_backend(self.model_name)
 
     async def _configure(self, model_name: str) -> None: ...
 

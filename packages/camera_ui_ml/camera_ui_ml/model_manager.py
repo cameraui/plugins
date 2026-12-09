@@ -34,6 +34,7 @@ class BaseModelManager(ABC):
         self.logger = logger
         self.model_path = os.path.join(storage_path, "models", version)
         self._load_tasks: dict[str, asyncio.Task[InferenceBackend]] = {}
+        self._holders: dict[str, int] = {}
         self._build_lock = asyncio.Lock()
         _write_backup_ignore(os.path.join(storage_path, "models"))
 
@@ -42,15 +43,27 @@ class BaseModelManager(ABC):
         if task is None:
             task = asyncio.create_task(self._load(model_name))
             self._load_tasks[model_name] = task
+        self._holders[model_name] = self._holders.get(model_name, 0) + 1
         try:
             return await task
-        except Exception:
-            if self._load_tasks.get(model_name) is task:
-                del self._load_tasks[model_name]
+        except BaseException:
+            self.release_backend(model_name)
             raise
+
+    def release_backend(self, model_name: str) -> None:
+        holders = self._holders.get(model_name, 0) - 1
+        if holders > 0:
+            self._holders[model_name] = holders
+            return
+        self._holders.pop(model_name, None)
+        task = self._load_tasks.pop(model_name, None)
+        if task is not None:
+            # a load still running is closed once it is built
+            task.add_done_callback(_close_loaded)
 
     def reset(self) -> None:
         self._load_tasks.clear()
+        self._holders.clear()
 
     def compile_cache_dir(self, runtime_tag: str) -> str:
         # runtime_tag must carry the runtime version, compiled artifacts rarely survive an upgrade
@@ -118,3 +131,8 @@ class BaseModelManager(ABC):
 
         os.rename(tmp_path, full_path)
         self.logger.log(f"Downloaded {name} ({downloaded / _CHUNK:.1f} MB)")
+
+
+def _close_loaded(task: asyncio.Task[InferenceBackend]) -> None:
+    if not task.cancelled() and task.exception() is None:
+        task.result().close()
