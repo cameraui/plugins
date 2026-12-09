@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from camera_ui_ml import embed_persons, model_runtime
+from camera_ui_ml import embed_persons, follow_use, model_runtime, sensor_used
 from camera_ui_sdk import (
     ModelSpec,
     PersonEmbedderSensor,
@@ -13,6 +13,7 @@ from camera_ui_sdk import (
 from defaults import PERSON_EMBEDDER_HEIGHT, PERSON_EMBEDDER_MODEL, PERSON_EMBEDDER_WIDTH
 
 if TYPE_CHECKING:
+    from camera_ui_ml import ModelKey
     from camera_ui_sdk import LoggerService
 
     from main import OpenVinoPlugin
@@ -45,6 +46,15 @@ class OpenVinoPersonEmbedderSensor(PersonEmbedderSensor):
     async def destroy(self) -> None:
         pass
 
+    def wanted_models(self) -> list[ModelKey]:
+        return [("personEmbedder", PERSON_EMBEDDER_MODEL)]
+
     async def on_start(self) -> None:
-        await self._plugin.get_person_embedder()
+        follow_use(self, lambda _used: self._plugin.model_usage.spawn(self.reload))
+        await self.reload()
+
+    async def reload(self) -> None:
+        if sensor_used(self):
+            await self._plugin.get_person_embedder(for_sensor=True)
         self.updateModelSpec()
+        await self._plugin.model_usage.release()

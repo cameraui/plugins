@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING, TypedDict
 
 from camera_ui_ml import (
     detect_plates,
+    follow_use,
     model_runtime,
     refresh_descriptions,
     rename_stored_values,
     reset_stored_settings,
+    sensor_used,
 )
 from camera_ui_sdk import (
     JsonSchema,
@@ -28,6 +30,7 @@ from defaults import (
 )
 
 if TYPE_CHECKING:
+    from camera_ui_ml import ModelKey
     from camera_ui_sdk import CameraDevice, LoggerService
 
     from main import NCNNPlugin
@@ -111,17 +114,23 @@ class NCNNLPDSensor(LicensePlateDetectorSensor["LPDStorageValues"]):
     async def destroy(self) -> None:
         pass
 
+    def wanted_models(self) -> list[ModelKey]:
+        return [("plate", self._detector_model()), ("ocr", self._ocr_model())]
+
     async def on_start(self) -> None:
         await rename_stored_values(self.storage, {LEGACY_DEFAULT_OPTION: GLOBAL_OPTION})
+        follow_use(self, lambda _used: self._plugin.model_usage.spawn(self.reload))
         await self.reload()
 
     async def reload(self) -> None:
-        await asyncio.gather(
-            self._plugin.get_plate_detector(self._detector_model()),
-            self._plugin.get_ocr(self._ocr_model()),
-        )
+        if sensor_used(self):
+            await asyncio.gather(
+                self._plugin.get_plate_detector(self._detector_model(), for_sensor=True),
+                self._plugin.get_ocr(self._ocr_model(), for_sensor=True),
+            )
         self.updateModelSpec()
         await refresh_descriptions(self.storage, self.storage_schema)
+        await self._plugin.model_usage.release()
 
     async def _on_change_detector(self, new_model: str, _old_model: str) -> None:
         if new_model != _old_model:

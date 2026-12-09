@@ -4,15 +4,19 @@ import asyncio
 import ctypes.util
 import glob
 import shutil
+from collections.abc import Iterator
 from typing import Any, cast
 
 from camera_ui_ml import (
     BoxDetector,
+    ModelKey,
+    ModelUsage,
     detect_objects_in_image,
     normalize_box,
     rename_stored_values,
     requested_threshold,
     reset_stored_settings,
+    sensor_used,
 )
 from camera_ui_sdk import (
     API_EVENT,
@@ -66,6 +70,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
         )
 
         self.object_detectors: dict[str, BoxDetector] = {}
+        self.model_usage = ModelUsage({"object": self.object_detectors}, self._wanted_models, logger)
         self._sensors: dict[str, dict[str, Any]] = {}
 
         self.api.on(API_EVENT.SHUTDOWN, self._on_shutdown)
@@ -152,8 +157,11 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
         sensors = self._sensors.pop(cameraId, {})
         for sensor in sensors.values():
             await sensor.destroy()
+        await self.model_usage.release()
 
-    async def get_object_detector(self, model_name: str) -> BoxDetector:
+    async def get_object_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("object", model_name)
         detector = self.object_detectors.get(model_name)
         if not detector:
             # the raw YOLOv9 head is decoded on the host, no in-graph NMS
@@ -217,12 +225,17 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
+        self._sensors[camera.id] = sensors
 
         obj = CoralObjectSensor(self, camera, self.logger)
-        await camera.addSensor(obj)
         sensors["object"] = obj
+        await camera.addSensor(obj)
 
-        self._sensors[camera.id] = sensors
+    def _wanted_models(self) -> Iterator[ModelKey]:
+        for sensors in self._sensors.values():
+            for sensor in sensors.values():
+                if sensor_used(sensor):
+                    yield from sensor.wanted_models()
 
     def _active_hardware(self) -> str:
         backends = [
@@ -254,16 +267,12 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
         self.logger.log(f"Object Model changed to {new_model}")
 
     async def _reload_models(self) -> None:
-        obj = list(self.object_detectors)
-
         await self._close_all()
         self.model_manager.reset()
-
-        await asyncio.gather(*(self.get_object_detector(n) for n in obj), return_exceptions=True)
-
-        for sensors in self._sensors.values():
-            for sensor in sensors.values():
-                sensor.updateModelSpec()
+        await asyncio.gather(
+            *(sensor.reload() for sensors in self._sensors.values() for sensor in sensors.values()),
+            return_exceptions=True,
+        )
 
     async def _reset_settings(self) -> None:
         await reset_stored_settings(self.storage)
@@ -280,6 +289,7 @@ class CoralPlugin(BasePlugin, ObjectDetectionInterface):
         self.object_detectors.clear()
 
     async def _on_shutdown(self) -> None:
+        self.model_usage.stop()
         for sensors in self._sensors.values():
             for sensor in sensors.values():
                 await sensor.destroy()

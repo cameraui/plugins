@@ -1,5 +1,8 @@
 ## [1.3.5]
 
+**Needs camera.ui 2.6.2 to load models on demand.** With an older version the plugin loads every model at the start, as before.
+
+- **Models load only when a camera uses them.** A model no camera needs anymore frees its memory, for example after you remove a camera or pick another model.
 - Changing the Execution Provider or downloading the models again frees the memory of the old models right away
 
 ## [1.3.4]

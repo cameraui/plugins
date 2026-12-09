@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
 from camera_ui_ml import (
     BoxDetector,
     Embedder,
     LandmarkDetector,
+    ModelKey,
+    ModelUsage,
     PersonEmbedder,
     PlateOcr,
     Segmenter,
@@ -23,6 +25,7 @@ from camera_ui_ml import (
     requested_threshold,
     reset_stored_settings,
     segment_images,
+    sensor_used,
 )
 from camera_ui_ml.detectors.clip import ClipEncoder
 from camera_ui_sdk import (
@@ -127,10 +130,24 @@ class CoreMLPlugin(
         self.plate_detectors: dict[str, BoxDetector] = {}
         self.ocr_models: dict[str, PlateOcr] = {}
         self.clip_encoders: dict[str, ClipEncoder] = {}
+        self.model_usage = ModelUsage(
+            {
+                "object": self.object_detectors,
+                "face": self.face_detectors,
+                "faceEmbedder": self.face_embedders,
+                "faceLandmarker": self.face_landmarkers,
+                "personEmbedder": self.person_embedders,
+                "segmenter": self.segmenters,
+                "plate": self.plate_detectors,
+                "ocr": self.ocr_models,
+                "clip": self.clip_encoders,
+            },
+            self._wanted_models,
+            logger,
+        )
 
         self._sensors: dict[str, dict[str, Any]] = {}
 
-        self.api.on(API_EVENT.FINISH_LAUNCHING, self._on_start)
         self.api.on(API_EVENT.SHUTDOWN, self._on_shutdown)
 
     @property
@@ -256,8 +273,11 @@ class CoreMLPlugin(
         sensors = self._sensors.pop(cameraId, {})
         for sensor in sensors.values():
             await sensor.destroy()
+        await self.model_usage.release()
 
-    async def get_object_detector(self, model_name: str) -> BoxDetector:
+    async def get_object_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("object", model_name)
         detector = self.object_detectors.get(model_name)
         if not detector:
             # the CoreML models embed their class names, multiclass reads them from metadata
@@ -272,7 +292,9 @@ class CoreMLPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_face_detector(self, model_name: str) -> BoxDetector:
+    async def get_face_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("face", model_name)
         detector = self.face_detectors.get(model_name)
         if not detector:
             detector = BoxDetector(self.model_manager, self.logger, name="face detector")
@@ -286,7 +308,9 @@ class CoreMLPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_face_embedder(self, space: str) -> Embedder:
+    async def get_face_embedder(self, space: str, *, for_sensor: bool = False) -> Embedder:
+        if not for_sensor:
+            self.model_usage.touch("faceEmbedder", space)
         spec = FACE_EMBEDDERS.get(space, FACE_EMBEDDERS[DEFAULT_FACE_EMBEDDER])
         embedder = self.face_embedders.get(space)
         if not embedder:
@@ -307,7 +331,9 @@ class CoreMLPlugin(
             await embedder.initialize(spec.model)
         return embedder
 
-    async def get_face_landmarker(self) -> LandmarkDetector:
+    async def get_face_landmarker(self, *, for_sensor: bool = False) -> LandmarkDetector:
+        if not for_sensor:
+            self.model_usage.touch("faceLandmarker", FACE_LANDMARK_MODEL)
         landmarker = self.face_landmarkers.get(FACE_LANDMARK_MODEL)
         if not landmarker:
             landmarker = LandmarkDetector(self.model_manager, self.logger)
@@ -321,7 +347,9 @@ class CoreMLPlugin(
             await landmarker.initialize(FACE_LANDMARK_MODEL)
         return landmarker
 
-    async def get_person_embedder(self) -> PersonEmbedder:
+    async def get_person_embedder(self, *, for_sensor: bool = False) -> PersonEmbedder:
+        if not for_sensor:
+            self.model_usage.touch("personEmbedder", PERSON_EMBEDDER_MODEL)
         embedder = self.person_embedders.get(PERSON_EMBEDDER_MODEL)
         if not embedder:
             embedder = PersonEmbedder(
@@ -340,7 +368,9 @@ class CoreMLPlugin(
             await embedder.initialize(PERSON_EMBEDDER_MODEL)
         return embedder
 
-    async def get_segmenter(self, model_name: str) -> Segmenter:
+    async def get_segmenter(self, model_name: str, *, for_sensor: bool = False) -> Segmenter:
+        if not for_sensor:
+            self.model_usage.touch("segmenter", model_name)
         segmenter = self.segmenters.get(model_name)
         if not segmenter:
             segmenter = Segmenter(self.model_manager, self.logger)
@@ -354,7 +384,9 @@ class CoreMLPlugin(
             await segmenter.initialize(model_name)
         return segmenter
 
-    async def get_plate_detector(self, model_name: str) -> BoxDetector:
+    async def get_plate_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("plate", model_name)
         detector = self.plate_detectors.get(model_name)
         if not detector:
             # plate output is raw single-class YOLOv9 [1, 5, N] without in-graph NMS
@@ -376,7 +408,9 @@ class CoreMLPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_ocr(self, model_name: str) -> PlateOcr:
+    async def get_ocr(self, model_name: str, *, for_sensor: bool = False) -> PlateOcr:
+        if not for_sensor:
+            self.model_usage.touch("ocr", model_name)
         ocr = self.ocr_models.get(model_name)
         if not ocr:
             ocr = PlateOcr(
@@ -398,7 +432,9 @@ class CoreMLPlugin(
             await ocr.initialize(model_name)
         return ocr
 
-    async def get_clip_encoder(self, model_name: str) -> ClipEncoder:
+    async def get_clip_encoder(self, model_name: str, *, for_sensor: bool = False) -> ClipEncoder:
+        if not for_sensor:
+            self.model_usage.touch("clip", model_name)
         encoder = self.clip_encoders.get(model_name)
         if not encoder:
             encoder = ClipEncoder(self.model_manager, self.logger, embedding_model=clip_family(model_name))
@@ -714,11 +750,13 @@ class CoreMLPlugin(
         if new_model == _old_model:
             return
         resolved = resolve_model(new_model, DEFAULT_FACE_EMBEDDER)
-        await self.get_face_embedder(resolved)
-        await self.get_face_landmarker()
-        for sensors in self._sensors.values():
-            if (embedder := sensors.get("faceEmbedder")) is not None:
-                embedder.updateModelSpec()
+        await asyncio.gather(
+            *(
+                sensors["faceEmbedder"].reload()
+                for sensors in self._sensors.values()
+                if "faceEmbedder" in sensors
+            )
+        )
         self.logger.log(f"Face embedding model changed to {resolved}")
 
     async def faceEmbeddingSettings(self) -> list[JsonSchema] | None:
@@ -808,10 +846,9 @@ class CoreMLPlugin(
         if new_model == _old_model:
             return
         resolved = resolve_model(new_model, DEFAULT_CLIP_VISION)
-        await self.get_clip_encoder(resolved)
-        for sensors in self._sensors.values():
-            if (clip := sensors.get("clip")) is not None:
-                clip.updateModelSpec()
+        await asyncio.gather(
+            *(sensors["clip"].reload() for sensors in self._sensors.values() if "clip" in sensors)
+        )
         self.logger.log(f"CLIP vision model changed to {resolved}")
 
     def _global_model_setting(
@@ -844,36 +881,41 @@ class CoreMLPlugin(
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
+        self._sensors[camera.id] = sensors
 
         obj = CoreMLObjectSensor(self, camera, self.logger)
-        await camera.addSensor(obj)
         sensors["object"] = obj
+        await camera.addSensor(obj)
 
         face = CoreMLFaceSensor(self, camera, self.logger)
-        await camera.addSensor(face)
         sensors["face"] = face
+        await camera.addSensor(face)
 
         lpd = CoreMLLPDSensor(self, camera, self.logger)
-        await camera.addSensor(lpd)
         sensors["lpd"] = lpd
+        await camera.addSensor(lpd)
 
         embedder = CoreMLFaceEmbedderSensor(self, self.logger)
-        await camera.addSensor(embedder)
         sensors["faceEmbedder"] = embedder
+        await camera.addSensor(embedder)
 
         person = CoreMLPersonEmbedderSensor(self, self.logger)
-        await camera.addSensor(person)
         sensors["personEmbedder"] = person
+        await camera.addSensor(person)
 
         segmenter = CoreMLSegmenterSensor(self, self.logger)
-        await camera.addSensor(segmenter)
         sensors["segmenter"] = segmenter
+        await camera.addSensor(segmenter)
 
         clip = CoreMLClipSensor(self, self.logger)
-        await camera.addSensor(clip)
         sensors["clip"] = clip
+        await camera.addSensor(clip)
 
-        self._sensors[camera.id] = sensors
+    def _wanted_models(self) -> Iterator[ModelKey]:
+        for sensors in self._sensors.values():
+            for sensor in sensors.values():
+                if sensor_used(sensor):
+                    yield from sensor.wanted_models()
 
     def _active_hardware(self) -> str:
         backends = [
@@ -905,35 +947,12 @@ class CoreMLPlugin(
         await self._reload_models()
 
     async def _reload_models(self) -> None:
-        obj = list(self.object_detectors)
-        fdet = list(self.face_detectors)
-        femb = list(self.face_embedders)
-        lmk = list(self.face_landmarkers)
-        pemb = list(self.person_embedders)
-        seg = list(self.segmenters)
-        pdet = list(self.plate_detectors)
-        ocr = list(self.ocr_models)
-        clip = list(self.clip_encoders)
-
         await self._close_all()
         self.model_manager.reset()
-
         await asyncio.gather(
-            *(self.get_object_detector(n) for n in obj),
-            *(self.get_face_detector(n) for n in fdet),
-            *(self.get_face_embedder(n) for n in femb),
-            *(self.get_face_landmarker() for _ in lmk),
-            *(self.get_person_embedder() for _ in pemb),
-            *(self.get_segmenter(n) for n in seg),
-            *(self.get_plate_detector(n) for n in pdet),
-            *(self.get_ocr(n) for n in ocr),
-            *(self.get_clip_encoder(n) for n in clip),
+            *(sensor.reload() for sensors in self._sensors.values() for sensor in sensors.values()),
             return_exceptions=True,
         )
-
-        for sensors in self._sensors.values():
-            for sensor in sensors.values():
-                sensor.updateModelSpec()
 
     async def _reset_settings(self) -> None:
         await reset_stored_settings(self.storage)
@@ -967,17 +986,8 @@ class CoreMLPlugin(
         self.ocr_models.clear()
         self.clip_encoders.clear()
 
-    async def _on_start(self) -> None:
-        asyncio.create_task(self._preload_clip())
-
-    async def _preload_clip(self) -> None:
-        try:
-            await self.get_clip_encoder(self.clip_model())
-            self.logger.log("CLIP models preloaded")
-        except Exception as e:
-            self.logger.error(f"Failed to preload CLIP models: {e}")
-
     async def _on_shutdown(self) -> None:
+        self.model_usage.stop()
         for sensors in self._sensors.values():
             for sensor in sensors.values():
                 await sensor.destroy()

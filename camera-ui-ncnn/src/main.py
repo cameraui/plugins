@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any, cast
 
 from camera_ui_ml import (
     BoxDetector,
     Embedder,
     LandmarkDetector,
+    ModelKey,
+    ModelUsage,
     PersonEmbedder,
     PlateOcr,
     Segmenter,
@@ -22,6 +24,7 @@ from camera_ui_ml import (
     requested_threshold,
     reset_stored_settings,
     segment_images,
+    sensor_used,
 )
 from camera_ui_sdk import (
     API_EVENT,
@@ -124,6 +127,20 @@ class NCNNPlugin(
         self.face_landmarkers: dict[str, LandmarkDetector] = {}
         self.plate_detectors: dict[str, BoxDetector] = {}
         self.ocr_models: dict[str, PlateOcr] = {}
+        self.model_usage = ModelUsage(
+            {
+                "object": self.object_detectors,
+                "face": self.face_detectors,
+                "faceEmbedder": self.face_embedders,
+                "faceLandmarker": self.face_landmarkers,
+                "personEmbedder": self.person_embedders,
+                "segmenter": self.segmenters,
+                "plate": self.plate_detectors,
+                "ocr": self.ocr_models,
+            },
+            self._wanted_models,
+            logger,
+        )
 
         self._sensors: dict[str, dict[str, Any]] = {}
 
@@ -254,8 +271,11 @@ class NCNNPlugin(
         sensors = self._sensors.pop(cameraId, {})
         for sensor in sensors.values():
             await sensor.destroy()
+        await self.model_usage.release()
 
-    async def get_object_detector(self, model_name: str) -> BoxDetector:
+    async def get_object_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("object", model_name)
         detector = self.object_detectors.get(model_name)
         if not detector:
             detector = BoxDetector(self.model_manager, self.logger, name="object detector")
@@ -270,7 +290,9 @@ class NCNNPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_face_detector(self, model_name: str) -> BoxDetector:
+    async def get_face_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("face", model_name)
         detector = self.face_detectors.get(model_name)
         if not detector:
             detector = BoxDetector(self.model_manager, self.logger, name="face detector")
@@ -284,7 +306,9 @@ class NCNNPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_face_embedder(self, space: str) -> Embedder:
+    async def get_face_embedder(self, space: str, *, for_sensor: bool = False) -> Embedder:
+        if not for_sensor:
+            self.model_usage.touch("faceEmbedder", space)
         spec = FACE_EMBEDDERS.get(space, FACE_EMBEDDERS[DEFAULT_FACE_EMBEDDER])
         embedder = self.face_embedders.get(space)
         if not embedder:
@@ -305,7 +329,9 @@ class NCNNPlugin(
             await embedder.initialize(spec.model)
         return embedder
 
-    async def get_face_landmarker(self) -> LandmarkDetector:
+    async def get_face_landmarker(self, *, for_sensor: bool = False) -> LandmarkDetector:
+        if not for_sensor:
+            self.model_usage.touch("faceLandmarker", FACE_LANDMARK_MODEL)
         landmarker = self.face_landmarkers.get(FACE_LANDMARK_MODEL)
         if not landmarker:
             landmarker = LandmarkDetector(self.model_manager, self.logger)
@@ -319,7 +345,9 @@ class NCNNPlugin(
             await landmarker.initialize(FACE_LANDMARK_MODEL)
         return landmarker
 
-    async def get_person_embedder(self) -> PersonEmbedder:
+    async def get_person_embedder(self, *, for_sensor: bool = False) -> PersonEmbedder:
+        if not for_sensor:
+            self.model_usage.touch("personEmbedder", PERSON_EMBEDDER_MODEL)
         embedder = self.person_embedders.get(PERSON_EMBEDDER_MODEL)
         if not embedder:
             embedder = PersonEmbedder(
@@ -338,7 +366,9 @@ class NCNNPlugin(
             await embedder.initialize(PERSON_EMBEDDER_MODEL)
         return embedder
 
-    async def get_segmenter(self, model_name: str) -> Segmenter:
+    async def get_segmenter(self, model_name: str, *, for_sensor: bool = False) -> Segmenter:
+        if not for_sensor:
+            self.model_usage.touch("segmenter", model_name)
         segmenter = self.segmenters.get(model_name)
         if not segmenter:
             segmenter = Segmenter(self.model_manager, self.logger)
@@ -352,7 +382,9 @@ class NCNNPlugin(
             await segmenter.initialize(model_name)
         return segmenter
 
-    async def get_plate_detector(self, model_name: str) -> BoxDetector:
+    async def get_plate_detector(self, model_name: str, *, for_sensor: bool = False) -> BoxDetector:
+        if not for_sensor:
+            self.model_usage.touch("plate", model_name)
         detector = self.plate_detectors.get(model_name)
         if not detector:
             # the plate graph ends at the raw YOLOv9 head, no in-graph NMS
@@ -374,7 +406,9 @@ class NCNNPlugin(
             await detector.initialize(model_name)
         return detector
 
-    async def get_ocr(self, model_name: str) -> PlateOcr:
+    async def get_ocr(self, model_name: str, *, for_sensor: bool = False) -> PlateOcr:
+        if not for_sensor:
+            self.model_usage.touch("ocr", model_name)
         ocr = self.ocr_models.get(model_name)
         if not ocr:
             ocr = PlateOcr(
@@ -585,11 +619,13 @@ class NCNNPlugin(
         if new_model == _old_model:
             return
         resolved = resolve_model(new_model, DEFAULT_FACE_EMBEDDER)
-        await self.get_face_embedder(resolved)
-        await self.get_face_landmarker()
-        for sensors in self._sensors.values():
-            if (embedder := sensors.get("faceEmbedder")) is not None:
-                embedder.updateModelSpec()
+        await asyncio.gather(
+            *(
+                sensors["faceEmbedder"].reload()
+                for sensors in self._sensors.values()
+                if "faceEmbedder" in sensors
+            )
+        )
         self.logger.log(f"Face embedding model changed to {resolved}")
 
     async def faceEmbeddingSettings(self) -> list[JsonSchema] | None:
@@ -687,32 +723,37 @@ class NCNNPlugin(
 
     async def _add_sensors(self, camera: CameraDevice) -> None:
         sensors: dict[str, Any] = {}
+        self._sensors[camera.id] = sensors
 
         obj = NCNNObjectSensor(self, camera, self.logger)
-        await camera.addSensor(obj)
         sensors["object"] = obj
+        await camera.addSensor(obj)
 
         face = NCNNFaceSensor(self, camera, self.logger)
-        await camera.addSensor(face)
         sensors["face"] = face
+        await camera.addSensor(face)
 
         lpd = NCNNLPDSensor(self, camera, self.logger)
-        await camera.addSensor(lpd)
         sensors["lpd"] = lpd
+        await camera.addSensor(lpd)
 
         embedder = NCNNFaceEmbedderSensor(self, self.logger)
-        await camera.addSensor(embedder)
         sensors["faceEmbedder"] = embedder
+        await camera.addSensor(embedder)
 
         person = NCNNPersonEmbedderSensor(self, self.logger)
-        await camera.addSensor(person)
         sensors["personEmbedder"] = person
+        await camera.addSensor(person)
 
         segmenter = NCNNSegmenterSensor(self, self.logger)
-        await camera.addSensor(segmenter)
         sensors["segmenter"] = segmenter
+        await camera.addSensor(segmenter)
 
-        self._sensors[camera.id] = sensors
+    def _wanted_models(self) -> Iterator[ModelKey]:
+        for sensors in self._sensors.values():
+            for sensor in sensors.values():
+                if sensor_used(sensor):
+                    yield from sensor.wanted_models()
 
     def _active_hardware(self) -> str:
         backends = [
@@ -753,33 +794,12 @@ class NCNNPlugin(
         await self._reload_models()
 
     async def _reload_models(self) -> None:
-        obj = list(self.object_detectors)
-        fdet = list(self.face_detectors)
-        femb = list(self.face_embedders)
-        lmk = list(self.face_landmarkers)
-        pemb = list(self.person_embedders)
-        seg = list(self.segmenters)
-        pdet = list(self.plate_detectors)
-        ocr = list(self.ocr_models)
-
         await self._close_all()
         self.model_manager.reset()
-
         await asyncio.gather(
-            *(self.get_object_detector(n) for n in obj),
-            *(self.get_face_detector(n) for n in fdet),
-            *(self.get_face_embedder(n) for n in femb),
-            *(self.get_face_landmarker() for _ in lmk),
-            *(self.get_person_embedder() for _ in pemb),
-            *(self.get_segmenter(n) for n in seg),
-            *(self.get_plate_detector(n) for n in pdet),
-            *(self.get_ocr(n) for n in ocr),
+            *(sensor.reload() for sensors in self._sensors.values() for sensor in sensors.values()),
             return_exceptions=True,
         )
-
-        for sensors in self._sensors.values():
-            for sensor in sensors.values():
-                sensor.updateModelSpec()
 
     async def _reset_settings(self) -> None:
         await reset_stored_settings(self.storage)
@@ -812,6 +832,7 @@ class NCNNPlugin(
         self.ocr_models.clear()
 
     async def _on_shutdown(self) -> None:
+        self.model_usage.stop()
         for sensors in self._sensors.values():
             for sensor in sensors.values():
                 await sensor.destroy()

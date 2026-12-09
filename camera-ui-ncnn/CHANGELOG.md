@@ -1,3 +1,9 @@
+## [1.3.6]
+
+**Needs camera.ui 2.6.2 to load models on demand.** With an older version the plugin loads every model at the start, as before.
+
+- **Models load only when a camera uses them.** A model no camera needs anymore frees its memory, for example after you remove a camera or pick another model.
+
 ## [1.3.5]
 
 - **Models can be set once for all cameras.** The plugin settings now have a model for objects, faces, plates, plate reading and segmentation, and every camera set to Global uses it. A camera keeps its own model when you pick one in its detector settings.

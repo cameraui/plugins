@@ -4,10 +4,12 @@ from typing import TYPE_CHECKING, TypedDict
 
 from camera_ui_ml import (
     detect_objects,
+    follow_use,
     model_runtime,
     refresh_descriptions,
     rename_stored_values,
     reset_stored_settings,
+    sensor_used,
 )
 from camera_ui_sdk import (
     JsonSchema,
@@ -20,6 +22,7 @@ from camera_ui_sdk import (
 from defaults import GLOBAL_OPTION, LEGACY_DEFAULT_OPTION, OBJECT_MODELS, global_hint, resolve_model
 
 if TYPE_CHECKING:
+    from camera_ui_ml import ModelKey
     from camera_ui_sdk import CameraDevice, LoggerService
 
     from main import ONNXPlugin
@@ -83,14 +86,20 @@ class ONNXObjectSensor(ObjectDetectorSensor["ObjectStorageValues"]):
     async def destroy(self) -> None:
         pass
 
+    def wanted_models(self) -> list[ModelKey]:
+        return [("object", self._model())]
+
     async def on_start(self) -> None:
         await rename_stored_values(self.storage, {LEGACY_DEFAULT_OPTION: GLOBAL_OPTION})
+        follow_use(self, lambda _used: self._plugin.model_usage.spawn(self.reload))
         await self.reload()
 
     async def reload(self) -> None:
-        await self._plugin.get_object_detector(self._model())
+        if sensor_used(self):
+            await self._plugin.get_object_detector(self._model(), for_sensor=True)
         self.updateModelSpec()
         await refresh_descriptions(self.storage, self.storage_schema)
+        await self._plugin.model_usage.release()
 
     async def _on_change_model(self, new_model: str, _old_model: str) -> None:
         if new_model != _old_model:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from camera_ui_ml import detect_clip, model_runtime
+from camera_ui_ml import detect_clip, follow_use, model_runtime, sensor_used
 from camera_ui_sdk import (
     ClipDetectorSensor,
     ClipResult,
@@ -13,6 +13,7 @@ from camera_ui_sdk import (
 from defaults import CLIP_VISION_MODELS, clip_family
 
 if TYPE_CHECKING:
+    from camera_ui_ml import ModelKey
     from camera_ui_sdk import LoggerService
 
     from main import OpenVinoPlugin
@@ -47,6 +48,15 @@ class OpenVinoClipSensor(ClipDetectorSensor):
     async def destroy(self) -> None:
         pass
 
+    def wanted_models(self) -> list[ModelKey]:
+        return [("clip", self._plugin.clip_model())]
+
     async def on_start(self) -> None:
-        await self._plugin.get_clip_encoder(self._plugin.clip_model())
+        follow_use(self, lambda _used: self._plugin.model_usage.spawn(self.reload))
+        await self.reload()
+
+    async def reload(self) -> None:
+        if sensor_used(self):
+            await self._plugin.get_clip_encoder(self._plugin.clip_model(), for_sensor=True)
         self.updateModelSpec()
+        await self._plugin.model_usage.release()
