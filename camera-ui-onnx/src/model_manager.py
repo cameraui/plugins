@@ -69,7 +69,14 @@ class OnnxModelManager(BaseModelManager):
         try:
             if providers == ["CPUExecutionProvider"]:
                 return self._create_cpu_session(path)
-            session = ort.InferenceSession(path, providers=providers)
+            session = ort.InferenceSession(path, _session_options(), providers=providers)
+            wanted = _provider_name(providers[0])
+            active = session.get_providers()[0]
+            if active == "CPUExecutionProvider":
+                raise RuntimeError(f"{wanted} did not load")
+            if active != wanted:
+                self.logger.warn(f"{wanted} did not load, running on {active}")
+                self._hint_legacy(providers)
             self._warmup(session)
             return session
         except Exception as error:
@@ -82,15 +89,15 @@ class OnnxModelManager(BaseModelManager):
     def _hint_legacy(self, providers: list[Any]) -> None:
         if self._hinted_legacy:
             return
-        names = {p[0] if isinstance(p, tuple) else p for p in providers}
+        names = {_provider_name(p) for p in providers}
         if not names & {"CUDAExecutionProvider", "TensorrtExecutionProvider"}:
             return
         self._hinted_legacy = True
         if LEGACY_RUNTIME:
             self.logger.warn(
-                "CUDA detection with this plugin needs the CUDA 12 libraries: in Docker use the "
-                "ghcr.io/cameraui/camera.ui:nvidia-cuda12 image. On CUDA 13 (:nvidia image) install "
-                "the regular ONNX plugin instead"
+                "CUDA detection with this plugin needs the CUDA 12 libraries, and cuDNN 9.10 or older "
+                "on GPUs before Turing: in Docker use the ghcr.io/cameraui/camera.ui:nvidia-cuda12 image. "
+                "On CUDA 13 (:nvidia image) install the regular ONNX plugin instead"
             )
             return
         if "TensorrtExecutionProvider" in names:
@@ -110,12 +117,12 @@ class OnnxModelManager(BaseModelManager):
         optimized = os.path.join(cache_dir, os.path.basename(path))
         if os.path.isfile(optimized):
             try:
-                options = ort.SessionOptions()
+                options = _session_options()
                 options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
                 return ort.InferenceSession(optimized, options, providers=["CPUExecutionProvider"])
             except Exception:
                 os.remove(optimized)
-        options = ort.SessionOptions()
+        options = _session_options()
         options.optimized_model_filepath = optimized
         return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
 
@@ -133,3 +140,16 @@ class OnnxModelManager(BaseModelManager):
             family, _, tower = model_name.rpartition("-")
             return f"{family}/{tower}.onnx"
         return f"{model_name}/{model_name}.onnx"
+
+
+def _provider_name(provider: Any) -> str:
+    return str(provider[0] if isinstance(provider, tuple) else provider)
+
+
+def _session_options() -> Any:
+    options = ort.SessionOptions()
+    allowed = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+    # onnxruntime pins its threads to cores by index, which fails in a narrower cpuset like an LXC container
+    if allowed and allowed != set(range(os.cpu_count() or 0)):
+        options.intra_op_num_threads = len(allowed)
+    return options

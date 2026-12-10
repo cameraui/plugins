@@ -1,3 +1,8 @@
+## [1.3.6]
+
+- **A GPU the plugin cannot use now shows in the log.** When the CUDA or TensorRT libraries were missing, detection quietly ran on the CPU. The plugin now warns and says which image or libraries it needs, including cuDNN 9.10 or older for GPUs before Turing.
+- No more thread affinity errors in the log when the plugin runs in a container limited to some CPU cores, such as an LXC container
+
 ## [1.3.5]
 
 **Needs camera.ui 2.6.2 to load models on demand.** With an older version the plugin loads every model at the start, as before.
