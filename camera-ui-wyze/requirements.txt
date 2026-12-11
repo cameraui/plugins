@@ -1,2 +1,2 @@
-camera-ui-sdk==1.5.4
-wyzeapy==0.8.1
+camera-ui-sdk==1.5.5
+wyzeapy==0.9.3
