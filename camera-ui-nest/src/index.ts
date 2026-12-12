@@ -5,7 +5,7 @@ import { API_EVENT, BasePlugin } from '@camera.ui/sdk';
 import { Camera } from './camera.js';
 import { authorizationUrl, codeFromRedirect, exchangeCode, NestApi, NestApiError } from './nest/api.js';
 import { EventStream, isTopicName, PubSub } from './nest/pubsub.js';
-import { deviceIdOf, displayNameOf, hasLiveStream, idFromName, modelOf } from './nest/types.js';
+import { deviceIdOf, displayNameOf, hasLiveStream, hasTrait, idFromName, modelOf, NestTrait } from './nest/types.js';
 
 import type {
   CameraConfig,
@@ -188,6 +188,7 @@ export default class NestPlugin extends BasePlugin<NestConfig> implements Discov
       name: displayNameOf(device),
       nativeId: deviceId,
       isCloud: true,
+      type: hasTrait(device, NestTrait.Chime) ? 'doorbell' : 'camera',
       info: {
         manufacturer: 'Google',
         model: modelOf(device),
