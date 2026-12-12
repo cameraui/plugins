@@ -24,9 +24,9 @@
     "pipe2pam": "^0.7.1"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.7",
+    "@camera.ui/cli": "^0.2.8",
     "@camera.ui/sdk": "^1.5.5",
-    "@stylistic/eslint-plugin": "^5.10.0",
+    "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "26.6.11",
     "@typescript-eslint/parser": "^8.74.0",
     "concurrently": "^10.1.0",

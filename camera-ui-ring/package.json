@@ -24,9 +24,9 @@
     "ring-client-api": "file:../externals/ring"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.7",
+    "@camera.ui/cli": "^0.2.8",
     "@camera.ui/sdk": "^1.5.5",
-    "@stylistic/eslint-plugin": "^5.10.0",
+    "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "26.6.11",
     "@types/ws": "^8.18.2",
     "@typescript-eslint/parser": "^8.74.0",
