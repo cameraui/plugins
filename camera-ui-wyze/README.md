@@ -17,3 +17,5 @@ Where the model has them, a camera gets switches for its power and its motion de
 
 - The camera needs a firmware with DTLS. Update it in the Wyze app before adding it.
 - Cameras on Wyze's Gwell platform don't stream yet: Wyze Cam Pan v4, Wyze Cam OG, OG Telephoto and OG (2025).
+
+Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera) · Guide: [Wyze and HomeKit](https://cameraui.com/guides/wyze-homekit)

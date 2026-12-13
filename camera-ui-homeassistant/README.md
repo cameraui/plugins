@@ -26,3 +26,5 @@ Cameras that other integrations add to Home Assistant are offered under Discover
 ### Two-way audio
 
 Talking through Home Assistant works since Home Assistant 2026.11. Officially it needs the preview feature Two-way audio (Settings > System > Labs) and an integration that supports talking to the camera. camera.ui tries it either way and shows the microphone when Home Assistant's answer allows it. If it does not work for a camera, turn it off for the source with Disable two-way audio.
+
+Docs: [Home Assistant](https://docs.cameraui.com/home-assistant/) · Guide: [Which NVR for Home Assistant?](https://cameraui.com/guides/home-assistant-nvr)

@@ -14,3 +14,5 @@ Install this plugin instead of the regular ONNX plugin if:
 - or your system has a CUDA 12 toolkit installed that you don't want to upgrade
 
 It needs CUDA 12.x and cuDNN 9.x for CUDA 12 installed, with NVIDIA driver 525 or newer. On a GTX 1650 or newer, use the regular ONNX plugin: it runs on CUDA 13, supports the RTX 50 series natively and keeps getting runtime fixes.
+
+Docs: [Object detection & AI backends](https://docs.cameraui.com/detection/ai-backends)

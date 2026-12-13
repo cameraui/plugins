@@ -20,3 +20,5 @@ This works with Tuya Smart and Smart Life accounts, but needs a free project on 
 4. In the plugin, enter the project's Access ID as Client ID, its Access Secret as Client Secret and the UID from Link Tuya App Account as User ID. The region is the project's data center.
 
 The free trial of the IoT Core service runs out after a while, the login then fails. Extend it under Cloud > Cloud Services > IoT Core > My Subscriptions.
+
+Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera) · Guide: [Tuya and HomeKit](https://cameraui.com/guides/tuya-homekit)

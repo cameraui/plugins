@@ -1,6 +1,6 @@
 # camera.ui - Plugins
 
-Official plugins for the camera.ui ecosystem.
+Official plugins for [camera.ui](https://cameraui.com). Installing and setting them up: [docs.cameraui.com/plugins](https://docs.cameraui.com/plugins/)
 
 | Plugin                                       | Package                                |
 | -------------------------------------------- | -------------------------------------- |
@@ -33,4 +33,4 @@ Official plugins for the camera.ui ecosystem.
 
 ---
 
-_Part of camera.ui, the local-first camera and NVR platform._
+_Part of [camera.ui](https://cameraui.com), the local-first camera and NVR platform._

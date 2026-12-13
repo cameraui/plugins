@@ -25,3 +25,5 @@ Have a refresh token for this client already? Enter it under **Refresh Token** i
 - Google holds back events that follow shortly after one of the same kind. They show in the history of the Google Home app, but neither the app nor camera.ui gets them.
 - The live stream comes from Google's servers, so a camera only streams while camera.ui can reach Google.
 - Two-way audio is not possible. Google's stream for other apps only carries sound from the camera, not to it.
+
+Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera)

@@ -7,3 +7,5 @@ Protect accessories show up on the Sensors page under Discovered: contact, motio
 Two-way audio goes through the console. With "Two-way audio directly to the cameras" turned on, your voice goes straight to the camera without being converted, which needs camera.ui to reach the cameras themselves, not only the console.
 
 Sign in with a local user of the console. The plugin turns on RTSP for the cameras you add, which needs a user with full management rights for Protect. Switches, lights, relays, sirens, chimes and speakers, doorbell messages, the door lock and the alarm need the same rights.
+
+Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera) · Guide: [UniFi Protect and HomeKit](https://cameraui.com/guides/unifi-protect-homekit)
