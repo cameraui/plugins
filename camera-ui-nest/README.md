@@ -26,4 +26,4 @@ Have a refresh token for this client already? Enter it under **Refresh Token** i
 - The live stream comes from Google's servers, so a camera only streams while camera.ui can reach Google.
 - Two-way audio is not possible. Google's stream for other apps only carries sound from the camera, not to it.
 
-Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera)
+Docs: [Adding a camera](https://docs.cameraui.com/cameras/add-camera) · Guide: [Nest and HomeKit](https://cameraui.com/guides/nest-homekit)
