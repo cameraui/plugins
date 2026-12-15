@@ -102,6 +102,18 @@ jobs:
         working-directory: ${{ needs.resolve.outputs.plugin }}
         run: npx cui bundle
 
+      - name: Azure login for Windows signing
+        if: needs.resolve.outputs.runtime == 'go' && vars.AZURE_CLIENT_ID != ''
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows binaries
+        if: needs.resolve.outputs.runtime == 'go' && vars.AZURE_CLIENT_ID != ''
+        run: node .github/scripts/sign-windows.mjs "$PLUGIN/bundle/platforms"
+
       - name: Publish to npm (provenance via OIDC)
         working-directory: ${{ needs.resolve.outputs.plugin }}
         run: |
