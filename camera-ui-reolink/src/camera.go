@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/cameraui/sdk/go"
 
+	"github.com/shareed2k/reolinkproxy/pkg/baichuan"
 	"github.com/shareed2k/reolinkproxy/pkg/bridge"
 )
 
@@ -22,9 +23,13 @@ const (
 )
 
 type reolinkCamera struct {
-	dev      *sdk.CameraDevice
-	settings cameraSettings
-	logger   *sdk.Logger
+	dev    *sdk.CameraDevice
+	logger *sdk.Logger
+
+	// Channel and ChannelUID change when the camera follows its recorder channel
+	settingsMu sync.RWMutex
+	settings   cameraSettings
+	moving     atomic.Bool
 
 	bridge       *bridge.Bridge
 	mainsPowered atomic.Bool
@@ -134,6 +139,7 @@ func (c *reolinkCamera) activate(b *bridge.Bridge) error {
 	}
 
 	liveCatchUp := time.Duration(c.settings.LiveCatchUpSeconds) * time.Second
+	channel, _ := c.recorderPosition()
 	bridgeCam, err := b.AddCamera(bridge.CameraConfig{
 		Name:           c.dev.ID(),
 		Logger:         bridgeLogger{c.logger},
@@ -141,7 +147,8 @@ func (c *reolinkCamera) activate(b *bridge.Bridge) error {
 		UID:            c.settings.UID,
 		Username:       c.settings.Username,
 		Password:       c.settings.Password,
-		Channel:        c.settings.Channel,
+		Channel:        channel,
+		Lens:           c.settings.Lens,
 		Streams:        c.settings.Streams,
 		IdleDisconnect: true,
 		BatteryCamera:  c.settings.BatteryCamera,
@@ -291,7 +298,8 @@ func (c *reolinkCamera) setupSensors() error {
 		}
 	}
 
-	if c.settings.BatteryCamera {
+	// the channel's own camera shows the battery of a dual-lens camera
+	if c.settings.BatteryCamera && c.settings.Lens == 0 {
 		c.batterySensor = sdk.NewBatteryInfo("Reolink Battery")
 		c.batterySensor.SetCapabilities([]string{sdk.BatteryCapabilityLowBattery, sdk.BatteryCapabilityCharging})
 		if err := c.dev.AddSensor(c.batterySensor); err != nil {
@@ -383,6 +391,8 @@ func (c *reolinkCamera) subscribeEvents(bridgeCam *bridge.Camera) {
 
 	bridgeCam.OnAudioHint(c.storeAudioHint)
 
+	bridgeCam.OnRecorderChannels(c.followChannel)
+
 	bridgeCam.OnConnection(c.handleConnection)
 }
 
@@ -469,11 +479,75 @@ func (c *reolinkCamera) handleConnection(connected bool) {
 	})
 }
 
+func (c *reolinkCamera) recorderPosition() (channel int, uid string) {
+	c.settingsMu.RLock()
+	defer c.settingsMu.RUnlock()
+	return c.settings.Channel, c.settings.ChannelUID
+}
+
+func (c *reolinkCamera) followChannel(infos []baichuan.ChannelInfo) {
+	channel, uid := c.recorderPosition()
+	if uid == "" {
+		c.learnChannelUID(connectedUID(infos, channel))
+		return
+	}
+	target, ok := baichuan.ChannelOfUID(infos, uid)
+	if !ok || target == channel || !c.moving.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer c.moving.Store(false)
+		c.moveToChannel(channel, target)
+	}()
+}
+
+func (c *reolinkCamera) learnChannelUID(uid string) {
+	if uid == "" {
+		return
+	}
+	c.settingsMu.Lock()
+	learned := c.settings.ChannelUID == ""
+	if learned {
+		c.settings.ChannelUID = uid
+	}
+	c.settingsMu.Unlock()
+	if !learned {
+		return
+	}
+	if err := c.dev.Storage().SetValue(storageKeyChannelUID, uid); err != nil {
+		c.logger.Warn("Failed to store the camera's UID:", err)
+	}
+}
+
+func (c *reolinkCamera) moveToChannel(from int, to int) {
+	if err := c.dev.Storage().SetValue(storageKeyChannel, to); err != nil {
+		c.logger.Warn("Failed to store the camera's new channel:", err)
+		return
+	}
+	c.logger.Log(fmt.Sprintf("The recorder moved this camera from CH%d to CH%d, following it", from+1, to+1))
+
+	c.settingsMu.Lock()
+	c.settings.Channel = to
+	c.settingsMu.Unlock()
+
+	c.deactivate(c.bridge)
+	if c.dev.Disabled() {
+		return
+	}
+	if err := c.activate(c.bridge); err != nil {
+		c.logger.Error("Failed to reconnect the camera:", err)
+	}
+}
+
 func (c *reolinkCamera) sleepsBetweenEvents() bool {
 	return c.settings.BatteryCamera && !c.mainsPowered.Load()
 }
 
 func (c *reolinkCamera) refreshCapabilities() {
+	// speaker, tamper and chimes belong to the channel's own camera
+	if c.settings.Lens > 0 {
+		return
+	}
 	cam, err := c.cam()
 	if err != nil {
 		return
@@ -663,6 +737,8 @@ const (
 	storageKeyChimes        = "chimes"
 	storageKeyHasAI         = "hasAI"
 	storageKeyChannel       = "channel"
+	storageKeyChannelUID    = "channelUID"
+	storageKeyLens          = "lens"
 	storageKeyAudioHints    = "audioHints"
 	storageKeyLiveCatchUp   = "liveCatchUpSeconds"
 	storageKeyMainsPowered  = "mainsPowered"
@@ -828,6 +904,20 @@ func ensureStorageSchemas(storage *sdk.DeviceStorage) {
 			Hidden: true,
 			Store:  &storeTrue,
 		},
+		{
+			Type:   sdk.JsonSchemaTypeString,
+			Key:    storageKeyChannelUID,
+			Title:  "Camera UID",
+			Hidden: true,
+			Store:  &storeTrue,
+		},
+		{
+			Type:   sdk.JsonSchemaTypeNumber,
+			Key:    storageKeyLens,
+			Title:  "Lens",
+			Hidden: true,
+			Store:  &storeTrue,
+		},
 		liveCatchUpSchema(nil),
 		mainsPoweredSchema(!boolValue(storage, storageKeyBatteryCamera), nil),
 	})
@@ -853,6 +943,8 @@ func persistSettings(storage *sdk.DeviceStorage, settings cameraSettings) error 
 		storageKeyHasTamper:     settings.HasTamper,
 		storageKeyHasAI:         settings.HasAI,
 		storageKeyChannel:       settings.Channel,
+		storageKeyChannelUID:    settings.ChannelUID,
+		storageKeyLens:          settings.Lens,
 		storageKeyLiveCatchUp:   settings.LiveCatchUpSeconds,
 		storageKeyMainsPowered:  settings.MainsPowered,
 	}
@@ -883,9 +975,13 @@ func loadSettings(storage *sdk.DeviceStorage) cameraSettings {
 		HasTamper:     boolValue(storage, storageKeyHasTamper),
 		HasAI:         boolValue(storage, storageKeyHasAI),
 		MainsPowered:  boolValue(storage, storageKeyMainsPowered),
+		ChannelUID:    stringValue(storage, storageKeyChannelUID),
 	}
 	if v, ok := toInt(storage.GetValue(storageKeyChannel)); ok {
 		settings.Channel = v
+	}
+	if v, ok := toInt(storage.GetValue(storageKeyLens)); ok {
+		settings.Lens = v
 	}
 	settings.LiveCatchUpSeconds = defaultLiveCatchUpSeconds
 	if v, ok := toInt(storage.GetValue(storageKeyLiveCatchUp)); ok {

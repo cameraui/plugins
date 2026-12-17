@@ -22,9 +22,11 @@ const (
 	defaultRTSPPort    = 8556
 	defaultWebhookPort = 8557
 	adoptProbeTimeout  = 45 * time.Second
+	lensFluentWait     = 10 * time.Second
 	nvrRefreshTimeout  = 15 * time.Second
 	storageKeyNVRs     = "nvrs"
 	storageKeyDuals    = "dualLensCameras"
+	lensIDSuffix       = ":lens1"
 	presenceGrace      = 5 * time.Minute
 	discoverySettle    = 2 * time.Second
 	discoveryRetryWait = 30 * time.Second
@@ -52,6 +54,8 @@ type discoveredEntry struct {
 	channel int
 	manual  bool
 	tele    bool
+	// 1 for the second lens of a dual-lens camera on an NVR channel
+	lens int
 }
 
 type storedNVR struct {
@@ -62,6 +66,8 @@ type storedNVR struct {
 	Name     string `json:"name,omitempty"`
 	Manual   bool   `json:"manual,omitempty"`
 	Channels []int  `json:"channels"`
+	// NVR channels whose camera has a second lens
+	Lenses []int `json:"lenses,omitempty"`
 }
 
 type cameraSettings struct {
@@ -70,6 +76,8 @@ type cameraSettings struct {
 	Username           string
 	Password           string
 	Channel            int
+	ChannelUID         string
+	Lens               int
 	Streams            []string
 	BatteryCamera      bool
 	HasSiren           bool
@@ -241,7 +249,10 @@ func (p *ReolinkPlugin) loadNVRs() {
 	for baseID, nvr := range nvrs {
 		device := nvr.device()
 		for _, ch := range nvr.Channels {
-			p.discovered[fmt.Sprintf("%s:ch%d", baseID, ch)] = discoveredEntry{device: device, channel: ch, manual: nvr.Manual}
+			p.discovered[channelDiscoveryID(baseID, ch)] = discoveredEntry{device: device, channel: ch, manual: nvr.Manual}
+		}
+		for _, ch := range nvr.Lenses {
+			p.discovered[channelDiscoveryID(baseID, ch)+lensIDSuffix] = discoveredEntry{device: device, channel: ch, manual: nvr.Manual, lens: 1}
 		}
 	}
 }
@@ -274,7 +285,7 @@ func (p *ReolinkPlugin) loadDuals() {
 	for baseID, dual := range duals {
 		device := dual.device()
 		for _, ch := range dual.Channels {
-			p.discovered[fmt.Sprintf("%s:ch%d", baseID, ch)] = discoveredEntry{device: device, channel: ch, manual: dual.Manual, tele: true}
+			p.discovered[channelDiscoveryID(baseID, ch)] = discoveredEntry{device: device, channel: ch, manual: dual.Manual, tele: true}
 		}
 	}
 }
@@ -453,12 +464,7 @@ func (p *ReolinkPlugin) OnDiscoverCameras() ([]sdk.DiscoveredCamera, error) {
 	now := time.Now()
 
 	p.mu.Lock()
-	adopted := make(map[string]struct{}, len(p.existing))
-	for _, dev := range p.existing {
-		if nativeID := dev.NativeID(); nativeID != "" {
-			adopted[nativeID] = struct{}{}
-		}
-	}
+	adopted := p.adoptedIDsLocked()
 
 	out := make([]sdk.DiscoveredCamera, 0, len(p.discovered))
 	for id, entry := range p.discovered {
@@ -467,6 +473,11 @@ func (p *ReolinkPlugin) OnDiscoverCameras() ([]sdk.DiscoveredCamera, error) {
 		}
 		if entry.tele {
 			if _, ok := adopted[baseDiscoveryID(id)]; !ok {
+				continue
+			}
+		}
+		if entry.lens > 0 {
+			if _, ok := adopted[strings.TrimSuffix(id, lensIDSuffix)]; !ok {
 				continue
 			}
 		}
@@ -550,13 +561,29 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 	ctx, cancel := context.WithTimeout(context.Background(), adoptProbeTimeout)
 	defer cancel()
 
-	probe, err := probeCamera(ctx, device, username, password, uint8(channel)) //#nosec G115
+	probe, err := probeCamera(ctx, device, username, password, uint8(channel), entry.lens) //#nosec G115
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to %s: %w", camera.Name, err)
 	}
 
 	if entry.channel < 0 && probe.loginInfo.IsNVR() {
-		return nil, p.expandNVR(camera, entry, username, password, probe.channels)
+		return nil, p.expandNVR(camera, entry, username, password, probe.channels, probe.lenses)
+	}
+
+	caps := probe.caps
+	if entry.lens > 0 {
+		lensCaps, ok := caps.SubChannel(entry.lens)
+		if !ok {
+			return nil, fmt.Errorf("%s no longer reports a second lens", camera.Name)
+		}
+		// siren, light and speaker belong to the channel's own camera
+		caps = baichuan.ChannelCapabilities{Battery: caps.Battery, PTZ: lensCaps.PTZ, Pan: lensCaps.Pan, Tilt: lensCaps.Tilt, Zoom: lensCaps.Zoom}
+		probe.streams = []string{"main"}
+		if probe.lensFluent {
+			probe.streams = append(probe.streams, "sub")
+		} else {
+			p.Logger.Log(fmt.Sprintf("%s: the recorder sends no Fluent stream for the second lens, the camera gets the Clear stream only", camera.Name))
+		}
 	}
 
 	uid := device.UID
@@ -569,23 +596,25 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 		Username:      username,
 		Password:      password,
 		Channel:       channel,
+		ChannelUID:    connectedUID(probe.channelInfos, channel),
+		Lens:          entry.lens,
 		Streams:       probe.streams,
-		BatteryCamera: probe.caps.Battery,
-		HasSiren:      probe.caps.Siren,
-		HasSpotlight:  probe.caps.Floodlight,
-		HasTalk:       probe.caps.Talk,
-		HasPTZ:        probe.caps.PTZ,
-		PTZPan:        probe.caps.Pan,
-		PTZTilt:       probe.caps.Tilt,
-		PTZZoom:       probe.caps.Zoom,
-		HasDoorbell:   probe.caps.Doorbell,
-		HasTamper:     probe.caps.Tamper,
-		HasAI:         len(probe.caps.AITypes) > 0,
+		BatteryCamera: caps.Battery,
+		HasSiren:      caps.Siren,
+		HasSpotlight:  caps.Floodlight,
+		HasTalk:       caps.Talk,
+		HasPTZ:        caps.PTZ,
+		PTZPan:        caps.Pan,
+		PTZTilt:       caps.Tilt,
+		PTZZoom:       caps.Zoom,
+		HasDoorbell:   caps.Doorbell,
+		HasTamper:     caps.Tamper,
+		HasAI:         len(caps.AITypes) > 0,
 
 		LiveCatchUpSeconds: defaultLiveCatchUpSeconds,
 	}
 	p.Logger.Log(fmt.Sprintf("Detected capabilities for %s: streams=%v battery=%t siren=%t spotlight=%t talk=%t ptz=%t doorbell=%t chime=%t tamper=%t ai=%v",
-		camera.Name, probe.streams, probe.caps.Battery, probe.caps.Siren, probe.caps.Floodlight, probe.caps.Talk, probe.caps.PTZ, probe.caps.Doorbell, probe.caps.Chime, probe.caps.Tamper, probe.caps.AITypes))
+		camera.Name, probe.streams, caps.Battery, caps.Siren, caps.Floodlight, caps.Talk, caps.PTZ, caps.Doorbell, caps.Chime, caps.Tamper, caps.AITypes))
 
 	p.mu.Lock()
 	p.pendingSettings[camera.ID] = camSettings
@@ -596,7 +625,7 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 		name = "Reolink " + device.IP
 	}
 
-	keepConnected := !probe.caps.Battery
+	keepConnected := !caps.Battery
 
 	sources := make([]map[string]any, 0, len(probe.streams))
 	for _, profile := range probe.streams {
@@ -623,12 +652,15 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 			info["firmwareVersion"] = probe.info.FirmwareVersion
 		}
 	}
-	if probe.caps.Battery {
+	if caps.Battery {
 		info["power"] = "battery"
 	}
 
 	if entry.channel < 0 && probe.loginInfo.IsDualLens() {
 		p.registerTeleLenses(camera.ID, entry, username, password, probe.loginInfo.ChannelNum)
+	}
+	if entry.channel >= 0 && entry.lens == 0 && slices.Contains(probe.lenses, entry.channel) {
+		p.registerRecorderLens(camera.ID, entry)
 	}
 
 	p.Logger.Log("Adopted camera:", name)
@@ -639,13 +671,13 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 		"info":     info,
 		"sources":  sources,
 	}
-	if probe.caps.Doorbell {
+	if caps.Doorbell {
 		config["type"] = "doorbell"
 	}
 	return config, nil
 }
 
-func (p *ReolinkPlugin) expandNVR(camera sdk.DiscoveredCamera, nvrEntry discoveredEntry, username string, password string, channels []int) error {
+func (p *ReolinkPlugin) expandNVR(camera sdk.DiscoveredCamera, nvrEntry discoveredEntry, username string, password string, channels []int, lenses []int) error {
 	if len(channels) == 0 {
 		return fmt.Errorf("NVR %s reports no connected cameras", camera.Name)
 	}
@@ -660,6 +692,7 @@ func (p *ReolinkPlugin) expandNVR(camera sdk.DiscoveredCamera, nvrEntry discover
 		Name:     device.Name,
 		Manual:   nvrEntry.manual,
 		Channels: channels,
+		Lenses:   lenses,
 	})
 	p.mu.Unlock()
 
@@ -677,21 +710,20 @@ func (p *ReolinkPlugin) storeNVRLocked(baseID string, nvr storedNVR) []sdk.Disco
 	p.nvrs[baseID] = nvr
 	p.persistNVRs()
 
-	adopted := make(map[string]struct{}, len(p.existing))
-	for _, dev := range p.existing {
-		if nativeID := dev.NativeID(); nativeID != "" {
-			adopted[nativeID] = struct{}{}
-		}
-	}
+	adopted := p.adoptedIDsLocked()
 
 	device := nvr.device()
 	entries := make([]sdk.DiscoveredCamera, 0, len(nvr.Channels))
 	valid := make(map[string]struct{}, len(nvr.Channels))
 	for _, ch := range nvr.Channels {
-		chID := fmt.Sprintf("%s:ch%d", baseID, ch)
+		chID := channelDiscoveryID(baseID, ch)
 		valid[chID] = struct{}{}
 		chEntry := discoveredEntry{device: device, channel: ch, manual: nvr.Manual}
 		p.discovered[chID] = chEntry
+		if slices.Contains(nvr.Lenses, ch) {
+			valid[chID+lensIDSuffix] = struct{}{}
+			p.discovered[chID+lensIDSuffix] = discoveredEntry{device: device, channel: ch, manual: nvr.Manual, lens: 1}
+		}
 		if _, ok := adopted[chID]; ok {
 			continue
 		}
@@ -738,9 +770,13 @@ func (p *ReolinkPlugin) refreshNVR(baseID string, nvr storedNVR) {
 		return
 	}
 	channels, err := client.OccupiedChannels(ctx)
+	lenses := nvr.Lenses
+	if support, supportErr := client.GetSupport(ctx); supportErr == nil {
+		lenses = recorderLenses(support, client.LoginDeviceInfo())
+	}
 	_ = client.Close()
 	// an empty list is more likely a hiccup than an NVR without cameras
-	if err != nil || len(channels) == 0 || slices.Equal(channels, nvr.Channels) {
+	if err != nil || len(channels) == 0 || (slices.Equal(channels, nvr.Channels) && slices.Equal(lenses, nvr.Lenses)) {
 		return
 	}
 
@@ -751,10 +787,11 @@ func (p *ReolinkPlugin) refreshNVR(baseID string, nvr storedNVR) {
 		return
 	}
 	current.Channels = channels
+	current.Lenses = lenses
 	entries := p.storeNVRLocked(baseID, current)
 	p.mu.Unlock()
 
-	p.Logger.Log(fmt.Sprintf("NVR %s now reports %d camera(s)", nvr.Name, len(channels)))
+	p.Logger.Log(fmt.Sprintf("NVR %s now reports %d camera(s), %d with a second lens", nvr.Name, len(channels), len(lenses)))
 	if len(entries) > 0 {
 		if err := p.API.DeviceManager.PushDiscoveredCameras(entries); err != nil {
 			p.Logger.Warn("Failed to push NVR channels:", err)
@@ -786,7 +823,7 @@ func (p *ReolinkPlugin) registerTeleLenses(baseID string, baseEntry discoveredEn
 
 	entries := make([]sdk.DiscoveredCamera, 0, len(channels))
 	for _, ch := range channels {
-		chID := fmt.Sprintf("%s:ch%d", baseID, ch)
+		chID := channelDiscoveryID(baseID, ch)
 		chEntry := discoveredEntry{device: device, channel: ch, manual: baseEntry.manual, tele: true}
 		p.discovered[chID] = chEntry
 		entries = append(entries, discoveredCameraFrom(chID, chEntry))
@@ -800,13 +837,64 @@ func (p *ReolinkPlugin) registerTeleLenses(baseID string, baseEntry discoveredEn
 	p.Logger.Log(fmt.Sprintf("%s is a dual-lens camera, its tele lens was added to the discovered list", device.Name))
 }
 
+func (p *ReolinkPlugin) registerRecorderLens(channelID string, channelEntry discoveredEntry) {
+	baseID := baseDiscoveryID(channelID)
+	lensID := channelID + lensIDSuffix
+	lensEntry := discoveredEntry{device: channelEntry.device, channel: channelEntry.channel, manual: channelEntry.manual, lens: 1}
+
+	p.mu.Lock()
+	nvr, ok := p.nvrs[baseID]
+	if !ok {
+		p.mu.Unlock()
+		return
+	}
+	if !slices.Contains(nvr.Lenses, channelEntry.channel) {
+		nvr.Lenses = append(nvr.Lenses, channelEntry.channel)
+		p.nvrs[baseID] = nvr
+		p.persistNVRs()
+	}
+	p.discovered[lensID] = lensEntry
+	p.mu.Unlock()
+
+	if err := p.API.DeviceManager.PushDiscoveredCameras([]sdk.DiscoveredCamera{discoveredCameraFrom(lensID, lensEntry)}); err != nil {
+		p.Logger.Warn("Failed to push the second lens:", err)
+		return
+	}
+	p.Logger.Log(fmt.Sprintf("The camera on CH%d has a second lens, it was added to the discovered list", channelEntry.channel+1))
+}
+
+func (p *ReolinkPlugin) adoptedIDsLocked() map[string]struct{} {
+	adopted := make(map[string]struct{}, len(p.existing))
+	for id, dev := range p.existing {
+		nativeID := dev.NativeID()
+		if nativeID == "" {
+			continue
+		}
+		baseID := baseDiscoveryID(nativeID)
+		_, onRecorder := p.nvrs[baseID]
+		if cam, ok := p.cameras[id]; ok && onRecorder && baseID != nativeID {
+			// a camera that followed its recorder channel counts by the channel it is on now
+			channel, _ := cam.recorderPosition()
+			nativeID = channelDiscoveryID(baseID, channel)
+			if cam.settings.Lens > 0 {
+				nativeID += lensIDSuffix
+			}
+		}
+		adopted[nativeID] = struct{}{}
+	}
+	return adopted
+}
+
 type probeResult struct {
-	info      *baichuan.DevInfo
-	caps      baichuan.ChannelCapabilities
-	streams   []string
-	loginInfo baichuan.LoginDeviceInfo
-	channels  []int
-	uid       string
+	info         *baichuan.DevInfo
+	caps         baichuan.ChannelCapabilities
+	streams      []string
+	loginInfo    baichuan.LoginDeviceInfo
+	channels     []int
+	lenses       []int
+	channelInfos []baichuan.ChannelInfo
+	lensFluent   bool
+	uid          string
 }
 
 func loginDevice(ctx context.Context, device baichuan.DiscoveredDevice, username string, password string) (*baichuan.Client, error) {
@@ -828,7 +916,7 @@ func loginDevice(ctx context.Context, device baichuan.DiscoveredDevice, username
 	return client, nil
 }
 
-func probeCamera(ctx context.Context, device baichuan.DiscoveredDevice, username string, password string, channel uint8) (probeResult, error) {
+func probeCamera(ctx context.Context, device baichuan.DiscoveredDevice, username string, password string, channel uint8, lens int) (probeResult, error) {
 	client, err := loginDevice(ctx, device, username, password)
 	if err != nil {
 		return probeResult{}, err
@@ -863,6 +951,7 @@ func probeCamera(ctx context.Context, device baichuan.DiscoveredDevice, username
 		if caps, ok := support.CapabilitiesFor(channel); ok {
 			result.caps = caps
 		}
+		result.lenses = recorderLenses(support, result.loginInfo)
 	}
 	if result.info != nil && strings.Contains(strings.ToLower(result.info.Type), "doorbell") {
 		// some doorbell firmwares leave doorbellVersion out of the report
@@ -877,7 +966,39 @@ func probeCamera(ctx context.Context, device baichuan.DiscoveredDevice, username
 		result.streams = streams
 	}
 
+	// the recorder pushes its channel list right after the login, by now it has arrived
+	result.channelInfos = client.ChannelInfos()
+
+	// not every recorder serves the second lens's Fluent stream, so it has to show a picture once
+	if lens > 0 {
+		result.lensFluent = sendsVideo(ctx, client, channel, baichuan.StreamSecondLensFluent)
+	}
 	return result, nil
+}
+
+func sendsVideo(ctx context.Context, client *baichuan.Client, channel uint8, stream baichuan.Stream) bool {
+	ctx, cancel := context.WithTimeout(ctx, lensFluentWait)
+	defer cancel()
+
+	reader, err := client.StartPreview(ctx, channel, stream)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case packet, ok := <-reader.Packets:
+			if !ok {
+				return false
+			}
+			if packet.Kind == baichuan.MediaPacketIFrame || packet.Kind == baichuan.MediaPacketPFrame {
+				return true
+			}
+		}
+	}
 }
 
 func (p *ReolinkPlugin) onAddManual(value any) *sdk.FormSubmitResponse {
@@ -917,6 +1038,33 @@ func (n storedNVR) device() baichuan.DiscoveredDevice {
 	return baichuan.DiscoveredDevice{IP: n.IP, UID: n.UID, Name: n.Name}
 }
 
+func channelDiscoveryID(baseID string, channel int) string {
+	return fmt.Sprintf("%s:ch%d", baseID, channel)
+}
+
+func recorderLenses(support *baichuan.Support, info baichuan.LoginDeviceInfo) []int {
+	// a Home Hub answered the request for the second lens with another camera's picture
+	if !info.IsNVR() || info.IsHub() {
+		return nil
+	}
+	var lenses []int
+	for i := range support.Channels {
+		if _, ok := support.Channels[i].SubChannel(1); ok {
+			lenses = append(lenses, support.Channels[i].Channel)
+		}
+	}
+	return lenses
+}
+
+func connectedUID(infos []baichuan.ChannelInfo, channel int) string {
+	for _, info := range infos {
+		if info.Channel == channel && info.State == "connect" {
+			return info.UID
+		}
+	}
+	return ""
+}
+
 func discoveryID(device baichuan.DiscoveredDevice) string {
 	switch {
 	case device.MAC != "":
@@ -933,9 +1081,12 @@ func discoveredCameraFrom(id string, entry discoveredEntry) sdk.DiscoveredCamera
 	if name == "" {
 		name = "Reolink " + entry.device.IP
 	}
-	if entry.tele {
+	switch {
+	case entry.tele:
 		name += " Tele"
-	} else if entry.channel >= 0 {
+	case entry.lens > 0:
+		name = fmt.Sprintf("%s CH%d Tele", name, entry.channel+1)
+	case entry.channel >= 0:
 		name = fmt.Sprintf("%s CH%d", name, entry.channel+1)
 	}
 	return sdk.DiscoveredCamera{
