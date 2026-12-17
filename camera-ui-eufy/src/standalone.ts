@@ -20,6 +20,7 @@ import { batteryLevel } from './utils.js';
 
 import type { AdoptedSensor, DeviceInfo, DiscoveredSensor, LoggerService, SensorOptions } from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device, EufyDevice } from '@mega-yfue/eufy-sdk';
+import type { GuardModeWriter } from './sensors.js';
 
 const KINDS = {
   contact: { type: SensorType.Contact, label: 'Contact' },
@@ -124,12 +125,12 @@ export function discoverStandaloneSensors(record: EufyDevice, device: Device): D
   }));
 }
 
-export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerService): StandaloneSensor | undefined {
+export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerService, writeGuardMode: GuardModeWriter): StandaloneSensor | undefined {
   const parsed = parseNativeId(record.nativeId);
   if (!parsed) return undefined;
 
   const options: SensorOptions = { nativeId: record.nativeId, address: parsed.sn, capabilities: record.capabilities, propertySpecs: record.propertySpecs };
-  const sensor = buildSensor(parsed.kind, record.name, options, logger);
+  const sensor = buildSensor(parsed.kind, record.name, options, logger, writeGuardMode);
   sensor.setSourceState('unavailable');
   return new StandaloneSensor(record.nativeId, parsed.sn, parsed.kind, sensor);
 }
@@ -163,7 +164,7 @@ function standaloneKinds(record: EufyDevice, device: Device): StandaloneKind[] {
   return kinds;
 }
 
-function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions, logger: LoggerService): StandaloneSensorInstance {
+function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions, logger: LoggerService, writeGuardMode: GuardModeWriter): StandaloneSensorInstance {
   switch (kind) {
     case 'contact':
       return new EufyContactSensor(undefined, name, options);
@@ -172,7 +173,7 @@ function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions,
     case 'lock':
       return new EufyLockControl(undefined, logger, name, options);
     case 'securitySystem':
-      return new EufySecuritySystem(undefined, logger, name, options);
+      return new EufySecuritySystem(undefined, logger, writeGuardMode, name, options);
     case 'siren':
       return new EufySirenControl(undefined, logger, name, options);
     case 'leak':

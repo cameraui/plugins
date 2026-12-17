@@ -41,16 +41,25 @@ export class TrackTimeline {
   private readonly stamps: number[] = [];
   private latest?: number;
   private last?: number;
+  private arrival?: number;
 
   constructor(
     private readonly clock: StationClock,
     private readonly mode: TimelineMode,
     private readonly fallbackStep: number,
+    private readonly arrivalTime?: () => number | undefined,
   ) {}
+
+  public get latestTime(): number | undefined {
+    return this.latest;
+  }
 
   public push(raw: number | undefined): void {
     const at = raw === undefined ? undefined : this.clock.seconds(raw);
-    if (at === undefined) return;
+    if (at === undefined) {
+      this.arrival ??= this.arrivalTime?.();
+      return;
+    }
     this.latest = at;
     if (this.mode === 'resampled') return;
     this.stamps.push(at);
@@ -63,7 +72,7 @@ export class TrackTimeline {
 
     let out: number;
     if (last === undefined) {
-      out = stamp ?? this.latest ?? 0;
+      out = stamp ?? this.latest ?? this.arrival ?? 0;
     } else if (this.mode === 'frames') {
       out = stamp ?? last + this.fallbackStep;
     } else {

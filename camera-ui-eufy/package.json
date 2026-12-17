@@ -22,8 +22,7 @@
   },
   "dependencies": {
     "@mega-yfue/eufy-sdk": "file:../externals/eufy-sdk",
-    "@seydx/rtsp": "^2.1.12",
-    "node-datachannel": "^0.33.7"
+    "@seydx/rtsp": "^2.1.12"
   },
   "devDependencies": {
     "@camera.ui/cli": "^0.2.8",
@@ -35,6 +34,7 @@
     "cross-env": "^10.1.0",
     "eslint": "9.39.2",
     "globals": "^17.15.0",
+    "node-av": "^7.1.0",
     "prettier": "^3.10.2",
     "rimraf": "^6.1.4",
     "tsx": "^4.23.15",

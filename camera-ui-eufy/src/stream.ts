@@ -2,6 +2,7 @@ import { buildAacEldConfig, MultiSource, RawAudioTranscoder, wrapAvPacket } from
 import { PassThrough } from 'node:stream';
 
 import { StationClock, TrackTimeline } from './timeline.js';
+import { lensOptions } from './utils.js';
 
 import type { Device, LiveAudioFrame, LiveStreamConsumer, LiveVideoConfig, LiveVideoFrame, StreamBudgetNotice } from '@mega-yfue/eufy-sdk';
 import type { Logger, MediaPacket, MultiSourceInput, RawAudioInput, Source, StreamInfo, TrackInfo } from '@seydx/rtsp';
@@ -26,7 +27,7 @@ export class EufyLiveSource implements Source {
   private tracks: TrackInfo[] = [];
   private stationClock = new StationClock();
   private videoTimeline = new TrackTimeline(this.stationClock, 'frames', FALLBACK_VIDEO_STEP_S);
-  private audioTimeline = new TrackTimeline(this.stationClock, 'samples', FALLBACK_AUDIO_STEP_S);
+  private audioTimeline = new TrackTimeline(this.stationClock, 'samples', FALLBACK_AUDIO_STEP_S, () => this.videoTimeline.latestTime);
   private audioTranscoder?: RawAudioTranscoder;
   private video?: PassThrough;
   private audio?: PassThrough;
@@ -53,12 +54,12 @@ export class EufyLiveSource implements Source {
     this.pendingAudio = [];
     this.stationClock = new StationClock();
     this.videoTimeline = new TrackTimeline(this.stationClock, 'frames', FALLBACK_VIDEO_STEP_S);
-    this.audioTimeline = new TrackTimeline(this.stationClock, 'samples', FALLBACK_AUDIO_STEP_S);
+    this.audioTimeline = new TrackTimeline(this.stationClock, 'samples', FALLBACK_AUDIO_STEP_S, () => this.videoTimeline.latestTime);
 
     const live = this.device.camera?.()?.live;
     if (!live) throw new Error(`${this.device.name} offers no live stream`);
 
-    const consumer = await live({ view: this.view });
+    const consumer = await live(lensOptions(this.device, this.view));
     if (this.closed) {
       consumer.stop();
       throw closedError();
@@ -200,7 +201,7 @@ export class EufyLiveSource implements Source {
       onError: (error) => this.logger.error?.(`${codec} transcoding failed, audio stops until the stream restarts:`, error),
     });
     this.audioTranscoder = transcoder;
-    this.audioTimeline = new TrackTimeline(this.stationClock, 'resampled', FALLBACK_AUDIO_STEP_S);
+    this.audioTimeline = new TrackTimeline(this.stationClock, 'resampled', FALLBACK_AUDIO_STEP_S, () => this.videoTimeline.latestTime);
     transcoder.start();
     return { input: transcoder.stream, format: 'aac' };
   }

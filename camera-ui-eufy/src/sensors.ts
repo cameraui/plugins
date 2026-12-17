@@ -15,6 +15,7 @@ import {
   PTZCapability,
   PTZControl,
   SecuritySystem,
+  SecuritySystemProperty,
   SecuritySystemState,
   SirenControl,
   SmokeSensor,
@@ -43,7 +44,9 @@ import type {
 import type { AnyDeviceEvent, Device } from '@mega-yfue/eufy-sdk';
 
 const DETECTION_HOLD_MS = 10_000;
-const SIREN_SECONDS = 30;
+const SIREN_SECONDS = 30; // the alarm stops by itself after the device's own time-out
+// preferred alarm type among the ones a device lists: HomeBase sound, speaker, speaker with light, light
+const SIREN_TYPES = [3, 0, 2, 1];
 const PTZ_STEP_INTERVAL_MS = 600;
 const ALARM_HOLD_MS = 15 * 60_000;
 const LOCK_SETTLE_MS = 4000; // a lock reports its new state about 1.5 s after the command
@@ -64,9 +67,10 @@ const ARMING_STATES: Record<number, SecuritySystemState> = {
 const ARMING_MODES: Partial<Record<SecuritySystemState, ArmingMode>> = {
   [SecuritySystemState.AwayArm]: ArmingMode.away,
   [SecuritySystemState.StayArm]: ArmingMode.home,
-  [SecuritySystemState.NightArm]: ArmingMode.custom1,
   [SecuritySystemState.Disarmed]: ArmingMode.disarmed,
 };
+
+const WRITABLE_ARMING_STATES = Object.keys(ARMING_MODES).map(Number);
 
 const VACUUM_ACTIVITIES: Record<string, VacuumActivity> = {
   idle: VacuumActivity.Idle,
@@ -76,6 +80,8 @@ const VACUUM_ACTIVITIES: Record<string, VacuumActivity> = {
   returning: VacuumActivity.Returning,
   paused: VacuumActivity.Paused,
 };
+
+export type GuardModeWriter = (sn: string, mode: ArmingMode) => Promise<void>;
 
 export interface BindableSensor {
   device: Device | undefined;
@@ -261,9 +267,11 @@ export class EufySirenControl extends SirenControl implements BindableSensor {
 
   public override async setActive(): Promise<void> {
     await runCommand(this.logger, 'trigger the siren', async () => {
-      const siren = required(this.device?.siren?.(), this.displayName);
-      if (!siren.trigger) throw new Error(`${this.displayName} has no siren that can be triggered`);
-      await siren.trigger(SIREN_SECONDS);
+      const device = required(this.device, this.displayName);
+      const siren = required(device.siren?.(), this.displayName);
+      const types = sirenTypes(device);
+      if (!siren.trigger || !types.length) throw new Error(`${this.displayName} has no siren that can be triggered`);
+      await siren.trigger(types);
       await super.setActive();
       clearTimeout(this.resetTimer);
       this.resetTimer = setTimeout(() => super.setInactive(), SIREN_SECONDS * 1000);
@@ -272,9 +280,10 @@ export class EufySirenControl extends SirenControl implements BindableSensor {
 
   public override async setInactive(): Promise<void> {
     await runCommand(this.logger, 'stop the siren', async () => {
-      const siren = required(this.device?.siren?.(), this.displayName);
+      const device = required(this.device, this.displayName);
+      const siren = required(device.siren?.(), this.displayName);
       if (!siren.stop) throw new Error(`${this.displayName} has no siren that can be stopped`);
-      await siren.stop();
+      await siren.stop(sirenTypes(device));
       clearTimeout(this.resetTimer);
       await super.setInactive();
     });
@@ -329,10 +338,13 @@ export class EufySecuritySystem extends SecuritySystem implements BindableSensor
   constructor(
     public device: Device | undefined,
     private readonly logger: LoggerService,
+    private readonly writeMode: GuardModeWriter,
     name = 'Eufy Guard Mode',
     options?: SensorOptions,
   ) {
     super(name, options);
+    // the custom modes can still be read, eufy only sets home, away and disarmed
+    this.setPropertySpec(SecuritySystemProperty.TargetState, { values: WRITABLE_ARMING_STATES });
   }
 
   public sync(): void {
@@ -363,7 +375,9 @@ export class EufySecuritySystem extends SecuritySystem implements BindableSensor
     const mode = ARMING_MODES[value];
     if (!mode) return;
     await runCommand(this.logger, 'set the guard mode', async () => {
-      await required(this.device?.arming?.(), this.displayName).setMode(mode);
+      const device = required(this.device, this.displayName);
+      required(device.arming?.(), this.displayName);
+      await this.writeMode(device.sn, mode);
       this.clearAlarmTimer();
       await super.setTargetState(value);
     });
@@ -715,6 +729,15 @@ async function runCommand(logger: LoggerService, action: string, fn: () => Promi
     logger.error(`Could not ${action}: ${errorMessage(error)}`);
     throw error;
   }
+}
+
+function sirenTypes(device: Device): number[] {
+  const trigger = device
+    .describe()
+    .details.find((detail) => detail.capability === 'siren')
+    ?.actions.find((action) => action.name === 'trigger');
+  const listed = trigger?.args?.[0]?.values?.map(Number) ?? [];
+  return SIREN_TYPES.filter((type) => listed.includes(type)).slice(0, 1);
 }
 
 function required<T>(value: T | false | undefined, name: string): T {

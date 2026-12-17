@@ -269,6 +269,15 @@ export function batteryLevel(device: Device | undefined): number | undefined {
   return device?.battery?.()?.level ?? device?.lock?.()?.battery ?? device?.vacuumClean?.()?.battery;
 }
 
+export function isMultiLens(device: Device): boolean {
+  return (device.camera?.()?.views?.()?.length ?? 1) > 1;
+}
+
+export function lensOptions(device: Device, view: number): { view?: number } {
+  // eufy refuses a lens on a camera with only one
+  return isMultiLens(device) ? { view } : {};
+}
+
 export function isBatteryPowered(device: Device): boolean {
   // mains cameras keep the battery capability for their working mode, only a real cell reports a level
   return batteryLevel(device) !== undefined;
