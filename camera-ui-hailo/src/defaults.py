@@ -52,5 +52,5 @@ def resolve_model(name: str | None, fallback: str) -> str:
     return fallback if not name or name in inherit else name
 
 
-def global_hint(model: str) -> str:
-    return f"Global uses the model from the plugin settings (currently {model})."
+def global_hint(model: str) -> dict[str, str]:
+    return {GLOBAL_OPTION: f"Uses the model from the plugin settings, currently {model}."}
