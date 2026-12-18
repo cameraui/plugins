@@ -1,3 +1,9 @@
+## [1.3.7]
+
+**Needs camera.ui 2.6.7.**
+
+- **The settings explain the option you pick.** The text below a model field says which model Default and Global use. For Execution Provider it explains Auto and TensorRT.
+
 ## [1.3.6]
 
 - **A GPU the plugin cannot use now shows in the log.** When the CUDA or TensorRT libraries were missing, detection quietly ran on the CPU. The plugin now warns and says which image or libraries it needs.

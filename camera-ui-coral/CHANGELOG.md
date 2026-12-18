@@ -1,3 +1,9 @@
+## [1.3.6]
+
+**Needs camera.ui 2.6.7.**
+
+- **The settings explain the option you pick.** The text below a model field says which model Default and Global use.
+
 ## [1.3.5]
 
 **Needs camera.ui 2.6.2 to load models on demand.** With an older version the plugin loads every model at the start, as before.

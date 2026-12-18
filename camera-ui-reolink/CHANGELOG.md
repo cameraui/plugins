@@ -1,5 +1,7 @@
 ## [1.4.3]
 
+**Needs camera.ui 2.6.7.**
+
 - **The second lens of a dual-lens camera behind an NVR becomes a camera of its own.** After the next search it shows up in the discovered list next to the channel's camera, for example as "CH3 Tele". A lens that turns can be steered from camera.ui. Cameras behind a Home Hub don't offer it yet.
 - **A camera that gets another channel on its NVR or Home Hub keeps working.** After pairing it again, the hub can move the camera to another channel, and camera.ui then showed an empty picture or another camera. The plugin now follows the camera to its new channel.
 - **A camera that drops off its NVR or Home Hub shows as offline.** Before, it stayed online as long as the recorder itself could be reached.

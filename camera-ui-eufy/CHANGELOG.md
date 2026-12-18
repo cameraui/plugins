@@ -1,5 +1,7 @@
 ## [2.2.3]
 
+**Needs camera.ui 2.6.7.**
+
 - **The guard mode switches every station of a home at once, as in the Eufy app.** Setting it on one HomeBase or camera sets it on the others in the same home too. Night is no longer offered, Eufy only switches between Away, Home and Disarmed. A custom mode set in the Eufy app still shows.
 - **Talking through a camera behind a HomeBase 3 can be heard again.** The camera played nothing since version 2.1.2.
 - **Talking through an Indoor Cam T8410C or a Video Doorbell S4 sends the audio format these cameras expect.** They got audio they could not play before and stayed silent.
@@ -9,6 +11,7 @@
 - **The light of a Floodlight Cam T8422 or T8424, and of a T8420 without a HomeBase, can be switched.** camera.ui showed no light control for them before.
 - **eufyCam S3 Pro and S4 behind a HomeBase show their battery.** camera.ui treated them as wired cameras before.
 - **The siren of a MiniBase Chime comes to camera.ui.**
+- **Stream Mode explains P2P and RTSP below the field.**
 
 ## [2.2.2]
 

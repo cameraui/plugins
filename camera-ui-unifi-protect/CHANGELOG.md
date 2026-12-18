@@ -1,5 +1,7 @@
 ## [0.1.2]
 
+**Needs camera.ui 2.6.7.**
+
 - **New cameras start with Keep streams ready on.** The live view opens faster, and HomeKit Secure Video clips begin with the seconds before the motion. Cameras you added before keep their setting.
 
 ## [0.1.1]
