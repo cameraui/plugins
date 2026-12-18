@@ -1,7 +1,6 @@
 import './crypto.js';
 
 import { API_EVENT, BasePlugin, Disposable } from '@camera.ui/sdk';
-import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { HAPStorage } from './hap.js';
 
@@ -10,7 +9,6 @@ import { CameraAccessory } from './camera/accessory.js';
 import { advertiserOf, baseAdvertiser } from './constants.js';
 import { TelevisionAccessory } from './television/accessory.js';
 import { PluginHapStorage } from './utils/hap-storage.js';
-import * as mac from './utils/mac.js';
 import { isBatteryInfo, isDoorbellTrigger, isLightControl, isMediaPlayerControl, isMotionSensor, isSirenControl } from './utils/utils.js';
 
 import type { CameraDevice, DeviceStorage, JsonSchema, LoggerService, PluginAPI, SensorLike } from '@camera.ui/sdk';
@@ -44,7 +42,7 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
     const legacyDir = resolve(this.api.storagePath, 'accessories');
     // camera.ui before 2.4.0 has no synchronous writes, HAP keeps its files there
     if (typeof storage.setInternalValueSync === 'function') {
-      HAPStorage.setCustomStorage(new PluginHapStorage(storage, legacyDir, logger));
+      HAPStorage.setStore(new PluginHapStorage(storage, legacyDir, logger));
     } else {
       HAPStorage.setCustomStoragePath(legacyDir);
     }
@@ -149,8 +147,6 @@ export default class HomeKit extends BasePlugin<PluginStorageValues> {
         color: 'danger',
         onSet: async () => {
           this.logger.log('Reset bridge pairing...');
-          await this.storage.setValue('bridgeRepublishId', randomBytes(8).toString('hex'));
-          await this.storage.setValue('bridgePin', mac.randomPinCode());
           await this.sensorBridge.republish(true);
         },
       },

@@ -1,9 +1,7 @@
-import { EventEmitter } from 'node:events';
-
-import { fragmentDuration, normalizeFragmentTfdt, ntpToMilliseconds, prependProducerReferenceTime, trackTimings } from '../utils/fmp4.js';
+import { fragmentDuration, normalizeFragmentTfdt, trackTimings } from '../utils/fmp4.js';
 import { pausesRecording } from '../utils/utils.js';
 
-import type { CameraDevice, Fmp4Session, Fmp4VideoInfo, LoggerService } from '@camera.ui/sdk';
+import type { CameraDevice, Fmp4Session, LoggerService } from '@camera.ui/sdk';
 import type { CameraRecordingConfiguration } from '../hap.js';
 import type { TrackTiming } from '../utils/fmp4.js';
 import type { CameraAccessory } from './accessory.js';
@@ -15,31 +13,12 @@ interface LiveConsumer {
   closed?: boolean;
 }
 
-export interface RecordingAudio {
-  codec: 'aac' | 'opus';
-  bitrate?: number;
-}
-
-export interface RecordingSessionOptions {
-  logPrefix: string;
-  audio: RecordingAudio;
-  minPrebuffer?: number;
-}
-
-export interface ClipStreamOptions {
-  start?: bigint;
-  stop?: bigint;
-  signal?: AbortSignal;
-}
-
-export type ClipPart = { type: 'init'; data: Buffer; videoInfo: Fmp4VideoInfo | undefined } | { type: 'fragment'; data: Buffer; duration: number; last: boolean };
-
 class FragmentTimeoutError extends Error {}
 
-export class RecordingSession extends EventEmitter {
+export class RecordingSession {
   private static readonly maxLiveQueueFragments = 8;
 
-  private readonly logPrefix: string;
+  private readonly logPrefix = '[HKSV]';
   private readonly fragmentTimeout = 8000;
   private readonly sessionStallTimeout = 24_000; // healthy sources go quiet for up to about 22 s
   private readonly sessionRestartDelay = 3000;
@@ -71,11 +50,7 @@ export class RecordingSession extends EventEmitter {
     private cameraAccessory: CameraAccessory,
     private cameraDevice: CameraDevice,
     private logger: LoggerService,
-    private options: RecordingSessionOptions,
-  ) {
-    super();
-    this.logPrefix = options.logPrefix;
-  }
+  ) {}
 
   public updateRecordingActive(active: boolean): void {
     this.logger.debug(this.logPrefix, `Recording active: ${active}`);
@@ -136,13 +111,13 @@ export class RecordingSession extends EventEmitter {
           if (signal?.aborted) {
             return;
           }
-          yield this.prepareFragment(fragment, tfdtOffsets);
+          yield normalizeFragmentTfdt(fragment, tfdtOffsets);
         }
       }
 
       this.logger.debug(this.logPrefix, 'Yielding live fragments');
       for await (const box of this.liveFragments(consumer, signal)) {
-        yield this.prepareFragment(box, tfdtOffsets);
+        yield normalizeFragmentTfdt(box, tfdtOffsets);
       }
     } catch (error) {
       if (signal?.aborted) {
@@ -158,54 +133,6 @@ export class RecordingSession extends EventEmitter {
       if (this.hdsConsumer === consumer) {
         this.hdsConsumer = undefined;
       }
-      await this.releaseSession(session);
-    }
-  }
-
-  public async *getClipStream(options: ClipStreamOptions): AsyncGenerator<ClipPart, void> {
-    const session = await this.acquireSession();
-    const { signal } = options;
-    const startMs = options.start === undefined ? 0 : ntpToMilliseconds(options.start);
-    const stopMs = options.stop === undefined ? Infinity : ntpToMilliseconds(options.stop);
-    const tfdtOffsets = new Map<number, bigint>();
-    const buffered = this.prebuffer.filter((fragment) => this.fragmentEnd(fragment) > startMs);
-    const consumer = this.addConsumer();
-
-    if (options.start !== undefined) {
-      const reach = this.prebuffer.length > 0 ? `${((Date.now() - this.fragmentStart(this.prebuffer[0])) / 1000).toFixed(1)}s` : 'nothing';
-      this.logger.debug(this.logPrefix, `Clip starts ${((Date.now() - startMs) / 1000).toFixed(1)}s back, prebuffer reaches back ${reach}`);
-    }
-
-    try {
-      const initSegment = await this.waitForRecording(session.initSegment, signal, () => new Error('Init segment timeout'));
-      yield { type: 'init', data: initSegment, videoInfo: session.videoInfo };
-
-      for (const fragment of buffered) {
-        if (signal?.aborted) {
-          return;
-        }
-        const last = this.fragmentEnd(fragment) >= stopMs;
-        yield { type: 'fragment', data: this.clipFragment(fragment, tfdtOffsets), duration: this.durationOf(fragment) / 1000, last };
-        if (last) {
-          return;
-        }
-      }
-
-      for await (const box of this.liveFragments(consumer, signal)) {
-        if (this.fragmentStart(box) >= stopMs) {
-          return;
-        }
-        const last = this.fragmentEnd(box) >= stopMs;
-        yield { type: 'fragment', data: this.clipFragment(box, tfdtOffsets), duration: this.durationOf(box) / 1000, last };
-        if (last) {
-          return;
-        }
-      }
-    } catch (error) {
-      this.checkFragmentTimeout(session, error);
-      throw error;
-    } finally {
-      this.removeConsumer(consumer);
       await this.releaseSession(session);
     }
   }
@@ -357,14 +284,13 @@ export class RecordingSession extends EventEmitter {
       }),
       session.onEnded.subscribe(() => {
         this.logger.debug(this.logPrefix, 'FMP4 session ended');
-        this.emit('session-ended');
         this.handleSessionLost(session);
       }),
     ];
 
     await session.startStream({
-      supportedVideoCodecs: this.cameraAccessory.secureVideoCodec === 'hevc' ? ['h264', 'hevc'] : ['h264'],
-      supportedAudioCodecs: [this.options.audio.codec],
+      supportedVideoCodecs: ['h264'],
+      supportedAudioCodecs: ['aac'],
       boxMode: true,
       fragDuration: this.fragmentLength() * 1000,
       hardware: this.cameraAccessory.cameraStorage.values.useHardwareAccelerationForRecording ? 'auto' : undefined,
@@ -375,7 +301,6 @@ export class RecordingSession extends EventEmitter {
         bitrate: this.configuration?.videoCodec.parameters.bitRate ? this.configuration.videoCodec.parameters.bitRate * 1000 : undefined,
         transcode: this.cameraAccessory.cameraStorage.values.alwaysTranscodeForRecording,
       },
-      audio: this.options.audio.bitrate ? { encoderOptions: { b: this.options.audio.bitrate } } : undefined,
     });
 
     this.logger.debug(this.logPrefix, 'FMP4 session started');
@@ -490,19 +415,6 @@ export class RecordingSession extends EventEmitter {
     }
   }
 
-  private prepareFragment(fragment: Buffer, tfdtOffsets: Map<number, bigint>): Buffer {
-    const normalized = normalizeFragmentTfdt(fragment, tfdtOffsets);
-    if (this.cameraAccessory.secureVideoCodec !== 'hevc') {
-      return normalized;
-    }
-
-    return prependProducerReferenceTime(normalized, this.fragmentStart(fragment));
-  }
-
-  private clipFragment(fragment: Buffer, tfdtOffsets: Map<number, bigint>): Buffer {
-    return prependProducerReferenceTime(normalizeFragmentTfdt(fragment, tfdtOffsets), this.fragmentStart(fragment));
-  }
-
   private fragmentLength(): number {
     return this.configuration?.mediaContainerConfiguration?.fragmentLength ?? 4000;
   }
@@ -521,10 +433,6 @@ export class RecordingSession extends EventEmitter {
 
   private prebufferLength(): number {
     return this.configuration?.prebufferLength ?? 4000;
-  }
-
-  private prebufferWindow(): number {
-    return Math.max(this.prebufferLength(), this.options.minPrebuffer ?? 0);
   }
 
   private hubPrebuffer(): Buffer[] {
@@ -602,7 +510,7 @@ export class RecordingSession extends EventEmitter {
     this.fragmentTimes.set(box, { end: this.lastDeliveryAt, duration: duration ?? this.fragmentLength() });
 
     this.prebuffer.push(box);
-    this.prebuffer.splice(0, this.firstFragmentCovering(this.lastDeliveryAt - this.prebufferWindow()));
+    this.prebuffer.splice(0, this.firstFragmentCovering(this.lastDeliveryAt - this.prebufferLength()));
 
     for (const consumer of this.consumers) {
       if (consumer.resolve) {

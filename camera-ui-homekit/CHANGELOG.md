@@ -1,3 +1,18 @@
+## [1.4.2]
+
+**Needs camera.ui 2.6.7.**
+
+- **Away from home the Home app picks the picture by what each stream really sends.** camera.ui measures the bitrate of every source and the plugin passes it on, so the iPhone takes the larger picture when the connection carries it. A main stream above what the iPhone takes over mobile data is offered so it takes it anyway, turn off **Allow high bitrate for remote view** if the picture stalls. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#remote-view-on-slow-connections).
+- **Secure Video cameras upload their recordings themselves.** Cameras with an HEVC main stream send their recordings to iCloud from the plugin, and the setting **Upload recordings directly** is gone. On iOS 27.3 the Home app offers recording for them again. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#secure-video-on-ios-27).
+- **Recordings of Secure Video cameras no longer stop after a few seconds on a slow upload.** Their end is no longer cut off either.
+- **Force legacy path is now the setting HomeKit path.** It offers Secure Video or the classic services, and every camera keeps the path it runs on, also when its main stream changes codec. Changing it unpairs the camera, add it to Home again with the new code. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#camera-settings).
+- **Secure Video works with an H.264 main stream.** Set **HomeKit path** to Secure Video and the plugin transcodes the main stream to HEVC. While recording is on in Home, that transcode runs all the time. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#secure-video-on-ios-27).
+- **The transcoding settings sit next to HomeKit path, under Video, and show only what the chosen path uses.** **Transcoding** is set for each source and replaces Always transcode and Stream as requested, cameras on the classic services keep what they had set. Its value **Never** replaces **Allow transcoding for mobile data**, and an H.264 sub stream shows at home too. On Secure Video, **Use Hardware Acceleration** covers recordings as well. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#camera-settings).
+- **A sub stream in another aspect ratio no longer has to look stretched after Home switches to the main stream.** Set the sub stream's **Transcoding** to **Always**, it then comes in the aspect ratio set under **Interface**. See [HomeKit](https://docs.cameraui.com/plugins/homekit/#remote-view-on-slow-connections).
+- **A live view of a camera in privacy mode closes right away with Secure Video.** Recording goes on unless **Privacy mode pauses recording** is on.
+- **Live views and recordings log the same way for every camera.** Each view ends with one line that shows how long it ran, when its first picture came and, where Home reports it, how many packets got lost on the way. What HAP-NodeJS does for a Secure Video camera goes to its log with **HAP-NodeJS Debug** under **Video**.
+- **The QR code shows after Reset Pairing and after a restart of camera.ui.** Before, it stayed empty until the settings were opened again. The same goes for the TVs and the bridge.
+
 ## [1.4.1]
 
 **Needs camera.ui 2.6.1.**

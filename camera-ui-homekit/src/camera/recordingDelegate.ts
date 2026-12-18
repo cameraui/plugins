@@ -5,14 +5,10 @@ import { RecordingSession } from './recordingSession.js';
 import type { CameraDevice, LoggerService } from '@camera.ui/sdk';
 import type { Accessory, CameraRecordingConfiguration, CameraRecordingDelegate, RecordingPacket } from '../hap.js';
 import type { CameraAccessory } from './accessory.js';
-import type { ClipPart, ClipStreamOptions, RecordingAudio } from './recordingSession.js';
-
-const CLIP_PREBUFFER = 12_000; // the hub asks for clips from about 9 s before its upload command
 
 export class RecordingDelegate implements CameraRecordingDelegate {
   private readonly logPrefix = '[HKSV]';
   private readonly recordingSession: RecordingSession;
-  private readonly clipSession?: RecordingSession;
 
   private activeStreamId?: number;
   private logger: LoggerService;
@@ -21,27 +17,13 @@ export class RecordingDelegate implements CameraRecordingDelegate {
     private cameraAccessory: CameraAccessory,
     private accessory: Accessory,
     private cameraDevice: CameraDevice,
-    cmafAudio?: RecordingAudio,
   ) {
     this.logger = this.cameraDevice.logger;
-    this.recordingSession = new RecordingSession(this.cameraAccessory, this.cameraDevice, this.logger, {
-      logPrefix: '[HKSV]',
-      audio: { codec: 'aac' },
-      minPrebuffer: cmafAudio?.codec === 'aac' ? CLIP_PREBUFFER : undefined,
-    });
-    // HDS recordings need AAC, so Opus clips get their own fMP4 session
-    if (cmafAudio?.codec === 'opus') {
-      this.clipSession = new RecordingSession(this.cameraAccessory, this.cameraDevice, this.logger, {
-        logPrefix: '[CMAF]',
-        audio: cmafAudio,
-        minPrebuffer: CLIP_PREBUFFER,
-      });
-    }
+    this.recordingSession = new RecordingSession(this.cameraAccessory, this.cameraDevice, this.logger);
   }
 
   public updateRecordingActive(active: boolean): void {
     this.recordingSession.updateRecordingActive(active);
-    this.clipSession?.updateRecordingActive(active);
 
     if (!active) {
       this.accessory.getService(Service.MotionSensor)?.getCharacteristic(Characteristic.MotionDetected).updateValue(false);
@@ -50,31 +32,24 @@ export class RecordingDelegate implements CameraRecordingDelegate {
 
   public updateRecordingConfiguration(configuration?: CameraRecordingConfiguration): void {
     this.recordingSession.updateRecordingConfiguration(configuration);
-    this.clipSession?.updateRecordingConfiguration(configuration);
   }
 
   public refreshPrebuffer(): void {
     this.recordingSession.refreshPrebuffer();
-    this.clipSession?.refreshPrebuffer();
   }
 
   public resumePrebuffer(): void {
     this.recordingSession.resumePrebuffer();
-    this.clipSession?.resumePrebuffer();
-  }
-
-  public getClipStream(options: ClipStreamOptions): AsyncGenerator<ClipPart, void> {
-    return (this.clipSession ?? this.recordingSession).getClipStream(options);
   }
 
   public async *handleRecordingStreamRequest(streamId: number, signal?: AbortSignal): AsyncGenerator<RecordingPacket> {
     if (this.activeStreamId !== undefined) {
-      this.logger.warn(this.logPrefix, `Stream ${streamId} rejected: stream ${this.activeStreamId} already active`);
+      this.logger.warn(this.logPrefix, `Recording ${streamId} rejected, recording ${this.activeStreamId} still runs`);
       throw new HDSProtocolError(HDSProtocolSpecificErrorReason.BUSY);
     }
 
     this.activeStreamId = streamId;
-    this.logger.log(this.logPrefix, `Recording stream ${streamId} started`);
+    this.logger.log(this.logPrefix, `Recording ${streamId} started`);
 
     const startTime = Date.now();
     let packetCount = 0;
@@ -91,7 +66,6 @@ export class RecordingDelegate implements CameraRecordingDelegate {
         }
 
         packetCount++;
-        this.logger.debug(this.logPrefix, `Fragment ${packetCount}: ${buffer.length} bytes`);
 
         if (pending !== undefined) {
           yield { data: pending, isLast: false };
@@ -103,9 +77,11 @@ export class RecordingDelegate implements CameraRecordingDelegate {
         yield { data: pending, isLast: true };
       }
 
-      this.logger.log(this.logPrefix, `Recording stream ${streamId} completed (${packetCount} fragments)`);
+      const segments = Math.max(0, packetCount - 1);
+      const seconds = ((Date.now() - startTime) / 1000).toFixed(1);
+      this.logger.log(this.logPrefix, `Recording ${streamId} ended: ${segments} ${segments === 1 ? 'segment' : 'segments'} in ${seconds}s`);
     } catch (error) {
-      this.logger.error(this.logPrefix, `Recording stream ${streamId} error:`, error);
+      this.logger.error(this.logPrefix, `Recording ${streamId} failed:`, error);
       throw new HDSProtocolError(HDSProtocolSpecificErrorReason.UNEXPECTED_FAILURE);
     } finally {
       this.cleanup(streamId);
@@ -113,7 +89,7 @@ export class RecordingDelegate implements CameraRecordingDelegate {
   }
 
   public acknowledgeStream(streamId: number): void {
-    this.logger.debug(this.logPrefix, `Stream ${streamId} acknowledged`);
+    this.logger.debug(this.logPrefix, `Recording ${streamId} acknowledged`);
 
     if (this.activeStreamId === streamId) {
       this.cleanup(streamId);
@@ -121,7 +97,12 @@ export class RecordingDelegate implements CameraRecordingDelegate {
   }
 
   public closeRecordingStream(streamId: number, reason?: HDSProtocolSpecificErrorReason): void {
-    this.logger.log(this.logPrefix, `Stream ${streamId} closed: ${getHdsReason(reason)}`);
+    const line = `Recording ${streamId} closed by the hub: ${getHdsReason(reason)}`;
+    if (reason === undefined || reason === HDSProtocolSpecificErrorReason.NORMAL) {
+      this.logger.debug(this.logPrefix, line);
+    } else {
+      this.logger.log(this.logPrefix, line);
+    }
 
     if (this.activeStreamId === streamId) {
       this.recordingSession.closeCurrentRecording();
@@ -131,7 +112,7 @@ export class RecordingDelegate implements CameraRecordingDelegate {
 
   public async stop(): Promise<void> {
     this.logger.debug(this.logPrefix, 'Stopping recording delegate');
-    await Promise.all([this.recordingSession.stop(), this.clipSession?.stop()]);
+    await this.recordingSession.stop();
     this.cleanup(this.activeStreamId);
   }
 

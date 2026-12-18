@@ -2,6 +2,7 @@ import { StreamRequestTypes } from '../hap.js';
 
 import { captureSnapshot } from '../utils/placeholder.js';
 import { getDurationSeconds } from '../utils/utils.js';
+import { viewLabel } from './liveLog.js';
 import { StreamingSession } from './streamingSession.js';
 
 import type { CameraDevice, LoggerService } from '@camera.ui/sdk';
@@ -46,8 +47,6 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     const start = Date.now();
     const session = new StreamingSession(this.cameraAccessory, this.cameraDevice, request, start);
 
-    this.cameraLogger.debug('[RTP] Preparing stream...');
-
     session
       .prepare()
       .then(async () => {
@@ -56,8 +55,6 @@ export class StreamingDelegate implements CameraStreamingDelegate {
           callback(new Error('Streaming delegate stopped while preparing stream'));
           return;
         }
-
-        this.cameraLogger.debug(`[RTP] Stream prepared (${getDurationSeconds(start)}s)`);
 
         this.sessions[request.sessionID] = session;
 
@@ -78,7 +75,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
         });
       })
       .catch(async (error: any) => {
-        this.cameraLogger.error(`[RTP] Failed to prepare stream (${getDurationSeconds(start)}s)`, error);
+        this.cameraLogger.error(`[Live] ${session.label} failed to prepare (${getDurationSeconds(start)}s)`, error);
         await session.stop();
         callback(error);
       });
@@ -95,8 +92,6 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     }
 
     if (requestType === StreamRequestTypes.START) {
-      this.cameraLogger.debug(`[RTP] Activating stream (${getDurationSeconds(session.start)}s)`);
-
       session
         .activate(request, true)
         .then(async () => {
@@ -107,11 +102,13 @@ export class StreamingDelegate implements CameraStreamingDelegate {
           }
 
           const { width, height, fps, max_bit_rate } = request.video;
-          this.cameraLogger.log(`[RTP] Streaming activated (${getDurationSeconds(session.start)}s), HomeKit asks for ${width}x${height}@${fps}, ${max_bit_rate} kbit/s`);
+          const source = `source ${session.sourceRole}${session.transcoded ? ', transcoded' : ''}`;
+          const ready = `ready after ${getDurationSeconds(session.start).toFixed(1)}s`;
+          this.cameraLogger.log(`[Live] View ${session.label} to ${session.target}: ${width}x${height}@${fps}, ${max_bit_rate} kbit/s, ${source}, ${ready}`);
           callback();
         })
         .catch(async (error: any) => {
-          this.cameraLogger.error('[RTP] Failed to activate stream', error);
+          this.cameraLogger.error(`[Live] ${session.label} failed to start`, error);
           if (this.sessions[sessionID] === session) {
             delete this.sessions[sessionID];
           }
@@ -119,14 +116,13 @@ export class StreamingDelegate implements CameraStreamingDelegate {
           callback(error);
         });
     } else if (requestType === StreamRequestTypes.STOP) {
-      this.cameraLogger.log('[RTP] Stopping stream...');
       delete this.sessions[sessionID];
       session.stop().then(() => callback(), callback);
     } else {
       const { width, height, fps, max_bit_rate } = request.video;
-      this.cameraLogger.log(`[RTP] HomeKit asks for ${width}x${height}@${fps}, ${max_bit_rate} kbit/s (${getDurationSeconds(session.start)}s)`);
+      this.cameraLogger.log(`[Live] ${viewLabel(sessionID)} asks for ${width}x${height}@${fps}, ${max_bit_rate} kbit/s`);
       callback();
-      session.followRequestedVideo(request.video).catch((error) => this.cameraLogger.warn('[RTP] Failed to follow the requested size', error));
+      session.followRequestedVideo(request.video).catch((error) => this.cameraLogger.warn(`[Live] ${session.label} failed to follow the requested size`, error));
     }
   }
 

@@ -1,4 +1,4 @@
-import { startsH264Keyframe } from './sframeRtp.js';
+import { startsH264Keyframe } from '../utils/rtp.js';
 
 import type { RtpSession } from '@camera.ui/sdk';
 import type { RtpPacket } from 'werift';

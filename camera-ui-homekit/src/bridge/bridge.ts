@@ -5,7 +5,7 @@ import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { ServiceNameStore } from '../utils/serviceNames.js';
-import { filterBindAddresses, followInstance, isBatteryInfo } from '../utils/utils.js';
+import { filterBindAddresses, followInstance, isBatteryInfo, waitForPublish } from '../utils/utils.js';
 import { BridgedAccessory } from './bridgedAccessory.js';
 import { isBridgeable } from './sensorAccessory.js';
 
@@ -26,8 +26,11 @@ export class SensorBridge {
   private bridge?: Bridge;
   private bridgePort?: number;
   private started = false;
+  private startup: Promise<void>;
+  private settleStartup!: () => void;
   private published = false;
   private publishing?: Promise<void>;
+  private republishing?: Promise<void>;
 
   private sensors = new Map<string, SensorLike>();
   private deviceSubscriptions = new Map<string, Disposable>();
@@ -53,6 +56,9 @@ export class SensorBridge {
     this.logger = platform.logger;
     this.storage = platform.storage;
     this.publishedExternalAccessories = platform.publishedExternalAccessories;
+    this.startup = new Promise((resolve) => {
+      this.settleStartup = resolve;
+    });
 
     this.api.coreManager.onEvent.subscribe(({ type, data }) => {
       if (type !== 'unitSystemChanged') return;
@@ -65,17 +71,22 @@ export class SensorBridge {
     return this.bridgePort;
   }
 
-  public setupURI(): string {
+  public async setupURI(): Promise<string> {
+    await waitForPublish(this.startup, this.republishing, this.publishing);
     return this.published ? (this.bridge?.setupURI() ?? '') : '';
   }
 
   public async start(instanceId: string | undefined): Promise<void> {
-    await this.settleIdentity(instanceId);
-    // camera.ui before 2.5.2 has no unit system
-    this.unitSystem = await this.api.coreManager.getUnitSystem().catch(() => UnitSystem.Metric);
-    this.deviceIdentities = { ...this.storage.values.bridgeDevices };
-    this.started = true;
-    await this.publishBridge();
+    try {
+      await this.settleIdentity(instanceId);
+      // camera.ui before 2.5.2 has no unit system
+      this.unitSystem = await this.api.coreManager.getUnitSystem().catch(() => UnitSystem.Metric);
+      this.deviceIdentities = { ...this.storage.values.bridgeDevices };
+      this.started = true;
+      await this.publishBridge();
+    } finally {
+      this.settleStartup();
+    }
   }
 
   public async addSensor(sensor: SensorLike): Promise<void> {
@@ -121,12 +132,10 @@ export class SensorBridge {
     return this.setZoneHidden(sensorId, false);
   }
 
-  public async republish(reset?: boolean): Promise<void> {
-    await this.teardown(reset);
-
-    if (this.started) {
-      await this.publishBridge(!reset);
-    }
+  public republish(reset?: boolean): Promise<void> {
+    const run = this.runRepublish(reset);
+    this.republishing = run.catch(() => {});
+    return run;
   }
 
   public async teardown(destroy?: boolean): Promise<void> {
@@ -342,6 +351,18 @@ export class SensorBridge {
     if (zones.includes(zoneId) === hidden) return;
     const next = hidden ? [...zones, zoneId] : zones.filter((id) => id !== zoneId);
     await this.storage.setInternalValue('hiddenZones', next.length ? next : undefined);
+  }
+
+  private async runRepublish(reset?: boolean): Promise<void> {
+    if (reset) {
+      await this.storage.setValue('bridgeRepublishId', randomBytes(8).toString('hex'));
+      await this.storage.setValue('bridgePin', mac.randomPinCode());
+    }
+    await this.teardown(reset);
+
+    if (this.started) {
+      await this.publishBridge(!reset);
+    }
   }
 
   private publishBridge(republish?: boolean): Promise<void> {

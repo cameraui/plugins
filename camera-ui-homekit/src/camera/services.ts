@@ -35,6 +35,7 @@ export class CameraServices extends Subscribed {
     cameraDevice: CameraDevice,
     sensors: Iterable<SensorLike>,
     private names: ServiceNameStore,
+    private reportMotion: (detected: boolean) => void,
   ) {
     super();
 
@@ -175,7 +176,7 @@ export class CameraServices extends Subscribed {
   private handleDetectionEvent(type: DetectionEventType, event: DetectionEvent): void {
     if (type === 'end') {
       if (this.activeEventTypes?.has('motion')) {
-        this.motionService.getCharacteristic(Characteristic.MotionDetected).updateValue(false);
+        this.reportMotion(false);
       }
       this.activeEventTypes = undefined;
       return;
@@ -185,7 +186,7 @@ export class CameraServices extends Subscribed {
 
     if (!seen.has('motion') && event.types.includes('motion')) {
       seen.add('motion');
-      this.motionService.getCharacteristic(Characteristic.MotionDetected).updateValue(true);
+      this.reportMotion(true);
     }
   }
 

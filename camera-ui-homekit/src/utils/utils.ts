@@ -9,6 +9,7 @@ import type {
   BatteryInfoLike,
   CameraAspectRatio,
   CameraDevice,
+  CameraDeviceSource,
   CameraPrivacy,
   CoverControlLike,
   DeviceStorage,
@@ -22,17 +23,27 @@ import type {
   PluginAssignments,
   SensorLike,
   SirenControlLike,
+  StreamingRole,
   ThermostatControlLike,
   VacuumControlLike,
   ValveControlLike,
+  VideoCodec,
   VideoStreamInfo,
   WaterHeaterControlLike,
 } from '@camera.ui/sdk';
+import type { TierSize } from '../camera/tierStreams.js';
 import type { H264Level, H264Profile, Service } from '../hap.js';
-import type { CameraStorageValues } from '../types.js';
+import type { CameraStorageValues, Transcoding, TranscodingKey } from '../types.js';
+
+export const TRANSCODING_KEYS: Record<StreamingRole, TranscodingKey> = {
+  'high-resolution': 'transcodingHigh',
+  'mid-resolution': 'transcodingMid',
+  'low-resolution': 'transcodingLow',
+};
 
 const NAME_LENGTH = 64;
 const PUBLISHED_NAME_BYTES = 58;
+const PUBLISH_WAIT = 10_000;
 
 export interface RecordingRequest {
   audio: {
@@ -133,6 +144,13 @@ export function filterBindAddresses(addresses: string[], logger: LoggerService):
   return usable;
 }
 
+export async function waitForPublish(...publishes: (Promise<unknown> | undefined)[]): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, PUBLISH_WAIT)));
+  await Promise.race([Promise.allSettled(publishes.filter((publish) => publish !== undefined)), timeout]);
+  clearTimeout(timer);
+}
+
 export async function followInstance(storage: DeviceStorage<{ seenInstanceId?: string }>, instanceId: string | undefined, renew: () => Promise<void>): Promise<void> {
   const seen = storage.values.seenInstanceId;
   if (!instanceId || seen === instanceId) {
@@ -145,8 +163,25 @@ export async function followInstance(storage: DeviceStorage<{ seenInstanceId?: s
   await storage.setInternalValue('seenInstanceId', instanceId);
 }
 
-export function forcesTranscode({ alwaysTranscode, streamAsRequested }: CameraStorageValues): boolean {
-  return alwaysTranscode || streamAsRequested;
+export function transcodingOf(camera: CameraDevice, storage: CameraStorageValues, source: CameraDeviceSource): Transcoding {
+  const transcoding = storage[TRANSCODING_KEYS[source.role as StreamingRole]];
+  return transcoding === 'never' && source._id === camera.streamSource._id ? 'when-needed' : transcoding;
+}
+
+export function forcesTranscode(transcoding: Transcoding): boolean {
+  return transcoding === 'always' || transcoding === 'as-requested';
+}
+
+export function transcodes(camera: CameraDevice, storage: CameraStorageValues, source: CameraDeviceSource, codec: VideoCodec): boolean {
+  return forcesTranscode(transcodingOf(camera, storage, source)) || !playsAsIs(source, codec);
+}
+
+export function offersSource(camera: CameraDevice, storage: CameraStorageValues, source: CameraDeviceSource, codec: VideoCodec): boolean {
+  return transcodingOf(camera, storage, source) !== 'never' || playsAsIs(source, codec);
+}
+
+function playsAsIs(source: CameraDeviceSource, codec: VideoCodec): boolean {
+  return !source.videoCodec || source.videoCodec === codec;
 }
 
 export function generateValidAccessoryName(input = ''): string {
@@ -203,6 +238,14 @@ export function getHdsReason(reason?: HDSProtocolSpecificErrorReason): string {
 export function heightForAspectRatio(width: number, aspectRatio: CameraAspectRatio): number {
   const [w, h] = aspectRatio.split(':').map(Number);
   return Math.round((width * h) / w / 2) * 2;
+}
+
+export function sizeForAspectRatio({ width, height }: TierSize, aspectRatio: CameraAspectRatio): TierSize {
+  const [w, h] = aspectRatio.split(':').map(Number);
+  if (width * h > height * w) {
+    return { width: Math.round((height * w) / h / 2) * 2, height };
+  }
+  return { width, height: heightForAspectRatio(width, aspectRatio) };
 }
 
 export function isAirPurifierControl(obj: any): obj is AirPurifierControlLike {

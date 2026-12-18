@@ -17,17 +17,10 @@ import { AudioStreamingCodecType, SRTPCryptoSuites } from '../hap.js';
 
 import { placeholderImageFor } from '../utils/placeholder.js';
 import { RtpSplitter } from '../utils/rtp-splitter.js';
-import {
-  createReceiverStats,
-  cumulativePacketsLost,
-  ntpTimestamp,
-  recordReceiverReport,
-  recordRtcpPackets,
-  recordRtpPacket,
-  summarizeReceiverStats,
-} from '../utils/rtp-stats.js';
+import { createReceiverStats, cumulativePacketsLost, ntpTimestamp, recordReceiverReport, recordRtcpPackets, recordRtpPacket } from '../utils/rtp-stats.js';
 import { generateSrtpOptions, generateSsrc, getSessionConfig } from '../utils/srtp.js';
-import { forcesTranscode, getDurationSeconds, heightForAspectRatio } from '../utils/utils.js';
+import { forcesTranscode, getDurationSeconds, heightForAspectRatio, offersSource, transcodes, transcodingOf } from '../utils/utils.js';
+import { bitrateAsked, lossRose, sendRates, sourceRole, viewEnded, viewLabel } from './liveLog.js';
 import { VideoSourceSwitch } from './videoSourceSwitch.js';
 
 import type { CameraDevice, CameraDeviceSource, LoggerService, RtpSession, RtpSessionOptions } from '@camera.ui/sdk';
@@ -45,6 +38,7 @@ const KEYFRAME_REQUEST_INTERVAL = 1000;
 
 export class StreamingSession {
   public start: number;
+  public readonly label: string;
 
   public audioSsrc = generateSsrc();
   public videoSsrc = generateSsrc();
@@ -80,14 +74,16 @@ export class StreamingSession {
 
   private lastPacketLoss = 0;
   private packetReceivedSubject = new Subject<void>();
+  private activatedAt?: number;
+  private firstPictureAt?: number;
+  private placeholder = false;
 
   private videoSenderState?: RtpSenderState;
+  private videoRuns: { source: CameraDeviceSource; sender: RtpSenderState }[] = [];
   private audioSenderState?: RtpSenderState;
   private videoReceiverStats = createReceiverStats();
   private audioReceiverStats = createReceiverStats();
   private audioClockRate = 48000;
-  private audioNegotiated = '';
-  private audioPacketsPerSecond = 50;
 
   constructor(
     cameraAccessory: CameraAccessory,
@@ -101,6 +97,7 @@ export class StreamingSession {
     this.cameraDevice = cameraDevice;
     this.prepareStreamRequest = prepareStreamRequest;
     this.start = start;
+    this.label = viewLabel(prepareStreamRequest.sessionID);
     this.cameraLogger = cameraDevice.logger;
 
     this.videoSrtpSession = new SrtpSession(getSessionConfig(this.videoSrtp));
@@ -120,18 +117,7 @@ export class StreamingSession {
       throw new Error('Failed to prepare stream splitters');
     }
 
-    let firstRtcp = false;
-
-    const logFirstRtcp = () => {
-      this.cameraLogger.debug('Received RTCP packet from HomeKit');
-    };
-
     this.videoSplitter.addMessageHandler(({ message, isRtpMessage }) => {
-      if (!firstRtcp) {
-        firstRtcp = true;
-        logFirstRtcp();
-      }
-
       this.packetReceivedSubject.next();
 
       if (!isRtpMessage) {
@@ -142,11 +128,6 @@ export class StreamingSession {
     });
 
     this.audioSplitter.addMessageHandler(({ message, isRtpMessage }) => {
-      if (!firstRtcp) {
-        firstRtcp = true;
-        logFirstRtcp();
-      }
-
       this.packetReceivedSubject.next();
 
       if (!isRtpMessage) {
@@ -157,14 +138,30 @@ export class StreamingSession {
     });
   }
 
+  public get sourceRole(): string {
+    if (this.placeholder) return 'placeholder';
+    const source = this.currentSource;
+    return source ? sourceRole(source) : 'none';
+  }
+
+  public get target(): string {
+    return this.prepareStreamRequest.targetAddress;
+  }
+
+  public get transcoded(): boolean {
+    const source = this.currentSource;
+    return !this.placeholder && !!source && transcodes(this.cameraDevice, this.cameraAccessory.cameraStorage.values, source, 'H264');
+  }
+
   public async activate(startStreamRequest: StartStreamRequest, matchRequestedWidth = false): Promise<void> {
-    this.cameraLogger.debug('Starting stream:', startStreamRequest);
+    this.activatedAt = Date.now();
     this.setupInactivityDetection();
 
     const placeholder = placeholderImageFor(this.cameraDevice);
     if (placeholder) {
       const reason = this.cameraDevice.privacy.enabled ? 'privacy mode' : this.cameraDevice.disabled ? 'disabled' : 'offline';
-      this.cameraLogger.log(`Camera unavailable, streaming placeholder (${reason})`);
+      this.placeholder = true;
+      this.cameraLogger.log(`[Live] ${this.label} camera unavailable, streaming placeholder (${reason})`);
       await this.runPlaceholder(placeholder, startStreamRequest);
       return;
     }
@@ -173,13 +170,10 @@ export class StreamingSession {
     this.requestedVideo = startStreamRequest.video;
     const main = this.cameraDevice.streamSource;
     const source = matchRequestedWidth ? this.videoSourceFor(startStreamRequest.video.width) : main;
-    if (source._id !== main._id) {
-      this.cameraLogger.log(`[RTP] HomeKit asks for a small picture, video starts on ${source.name}`);
-    }
-
     const video = this.createVideoSession(source);
     this.videoSwitch = new VideoSourceSwitch(video, (session, previous, waitedMs) => {
-      this.cameraLogger.log(`[RTP] Switched video to ${this.videoSessions.get(session)?.name} at its keyframe after ${waitedMs}ms`);
+      const source = this.videoSessions.get(session);
+      this.cameraLogger.log(`[Live] ${this.label} switched to ${source ? sourceRole(source) : 'none'} at its keyframe after ${waitedMs}ms`);
       this.stopVideoSession(previous);
     });
     this.setupRtcpSenderReports(startStreamRequest);
@@ -200,12 +194,16 @@ export class StreamingSession {
     return this.stopPromise;
   }
 
+  private get currentSource(): CameraDeviceSource | undefined {
+    return this.videoSwitch && this.videoSessions.get(this.videoSwitch.current);
+  }
+
   private setupInactivityDetection(): void {
     let debounceTimer: NodeJS.Timeout | undefined;
     const resetDebounce = () => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        this.cameraLogger.log(`Live stream appears to be inactive. (${getDurationSeconds(this.start)}s)`);
+        this.cameraLogger.log(`[Live] ${this.label} stopped, HomeKit sent nothing for 5s`);
         this.stop();
       }, 5000);
     };
@@ -261,7 +259,6 @@ export class StreamingSession {
   }
 
   private async shutdown(): Promise<void> {
-    this.cameraLogger.debug('Stopping stream');
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
@@ -279,7 +276,6 @@ export class StreamingSession {
     this.audioSplitter.close();
     this.videoSplitter.close();
     this.logStreamSummary();
-    this.cameraLogger.debug('Stream stopped');
   }
 
   private async runPlaceholder(imagePath: string, startStreamRequest: StartStreamRequest): Promise<void> {
@@ -356,8 +352,6 @@ export class StreamingSession {
   private async startAudio(startStreamRequest: StartStreamRequest): Promise<void> {
     const fixedOpusClock = this.opusClock === 'fixed' && startStreamRequest.audio.codec === AudioStreamingCodecType.OPUS;
     this.audioClockRate = fixedOpusClock ? 48000 : startStreamRequest.audio.sample_rate * 1000;
-    this.audioNegotiated = `${startStreamRequest.audio.codec.toLowerCase()} ${startStreamRequest.audio.sample_rate}k/${startStreamRequest.audio.packet_time}ms`;
-    this.audioPacketsPerSecond = Math.round(1000 / startStreamRequest.audio.packet_time);
 
     const source = this.cameraDevice.streamSource;
     // probed and neither audio nor talkback, go2rtc would refuse the session
@@ -367,7 +361,7 @@ export class StreamingSession {
 
     const session = source.createRtpSession({ audio: true, video: false, backchannel: true });
     this.audioSession = session;
-    session.onError.subscribe((error) => this.cameraLogger.warn(`Live stream source error: ${error.message}`));
+    session.onError.subscribe((error) => this.cameraLogger.warn(`[Live] ${this.label} audio source error: ${error.message}`));
     this.listenForAudioPackets(session, startStreamRequest);
 
     try {
@@ -400,7 +394,7 @@ export class StreamingSession {
       });
     } catch (error) {
       if (!this.stopPromise) {
-        this.cameraLogger.warn('[RTP] Failed to start audio, the live stream continues without it', error);
+        this.cameraLogger.warn(`[Live] ${this.label} failed to start audio, the view continues without it`, error);
       }
       return;
     }
@@ -419,7 +413,7 @@ export class StreamingSession {
     const source = this.videoSourceFor(requestedVideo.width);
     const running = [...this.videoSessions].find(([, input]) => input._id === source._id)?.[0];
     // a stream sent as requested starts again with the new size, frame rate and bitrate
-    if (running && !this.cameraAccessory.cameraStorage.values.streamAsRequested) {
+    if (running && transcodingOf(this.cameraDevice, this.cameraAccessory.cameraStorage.values, source) !== 'as-requested') {
       this.switchVideo(running);
       return;
     }
@@ -430,7 +424,7 @@ export class StreamingSession {
       await session.startStream(this.videoStreamOptions(startStreamRequest, source, requestedVideo, requestedVideo.width));
     } catch (error) {
       if (!this.stopPromise) {
-        this.cameraLogger.warn(`[RTP] Failed to start ${source.name}, video stays on the current stream`, error);
+        this.cameraLogger.warn(`[Live] ${this.label} failed to start ${sourceRole(source)}, video stays on the current stream`, error);
       }
       this.stopVideoSession(session);
       return;
@@ -445,9 +439,12 @@ export class StreamingSession {
     if (width > SMALL_PICTURE_MAX_WIDTH) {
       return main;
     }
-    const small = this.cameraDevice.lowResolutionSource ?? this.cameraDevice.midResolutionSource;
-    if (!small || small._id === main._id) {
-      this.cameraLogger.log('[RTP] HomeKit asks for a small picture, the camera has no low or mid resolution source');
+    const storage = this.cameraAccessory.cameraStorage.values;
+    const small = [this.cameraDevice.lowResolutionSource, this.cameraDevice.midResolutionSource].find(
+      (source) => source && source._id !== main._id && offersSource(this.cameraDevice, storage, source, 'H264'),
+    );
+    if (!small) {
+      this.cameraLogger.debug(`[Live] ${this.label} HomeKit asks for a small picture, the camera has no low or mid resolution source to send`);
       return main;
     }
     return small;
@@ -456,8 +453,8 @@ export class StreamingSession {
   private createVideoSession(source: CameraDeviceSource, gop = true): RtpSession {
     const session = source.createRtpSession({ audio: false, video: true, backchannel: false, gop });
     this.videoSessions.set(session, source);
-    session.onError.subscribe((error) => this.cameraLogger.warn(`Live stream source error: ${error.message}`));
-    this.listenForVideoPackets(session);
+    session.onError.subscribe((error) => this.cameraLogger.warn(`[Live] ${this.label} ${sourceRole(source)} source error: ${error.message}`));
+    this.listenForVideoPackets(session, source);
     return session;
   }
 
@@ -485,16 +482,17 @@ export class StreamingSession {
   private videoStreamOptions(startStreamRequest: StartStreamRequest, source: CameraDeviceSource, requested: ReconfiguredVideoInfo, width?: number): RtpSessionOptions {
     const storage = this.cameraAccessory.cameraStorage.values;
     const hardware = storage.useHardwareAcceleration ? 'auto' : undefined;
+    const transcoding = transcodingOf(this.cameraDevice, storage, source);
     const video = {
       codec: this.videoCodec,
       // the muxer sizes clear RTP, SRTP appends its tag afterwards
       mtu: startStreamRequest.video.mtu - SRTP_AUTH_TAG_LENGTH,
       ssrc: this.videoSsrc,
       payloadType: startStreamRequest.video.pt,
-      transcode: forcesTranscode(storage),
+      transcode: forcesTranscode(transcoding),
     };
 
-    if (storage.streamAsRequested) {
+    if (transcoding === 'as-requested') {
       return {
         hardware,
         video: { ...video, width: requested.width, height: requested.height, fps: requested.fps, bitrate: requested.max_bit_rate * 1000 },
@@ -512,16 +510,12 @@ export class StreamingSession {
     const previous = this.requestedBitrateSample;
     this.requestedBitrateSample = sender && { at: sender.wallclock, octets: sender.octets };
 
-    let sent = '';
-    if (sender && previous && sender.wallclock > previous.at) {
-      sent = `, video ran at ${Math.round(((sender.octets - previous.octets) * 8) / (sender.wallclock - previous.at))} kbit/s since the last request`;
-    }
-    this.cameraLogger.debug(`[RTP] HomeKit asks for at most ${Math.round(bitrate / 1000)} kbit/s${sent}`);
+    const sent =
+      sender && previous && sender.wallclock > previous.at ? Math.round(((sender.octets - previous.octets) * 8) / (sender.wallclock - previous.at)) : undefined;
+    this.cameraLogger.debug(`[Live] ${this.label} ${bitrateAsked(Math.round(bitrate / 1000), sent)}`);
   }
 
-  private listenForVideoPackets(session: RtpSession): void {
-    let sentVideo = false;
-
+  private listenForVideoPackets(session: RtpSession, source: CameraDeviceSource): void {
     const {
       targetAddress: address,
       video: { port },
@@ -529,17 +523,15 @@ export class StreamingSession {
 
     session.addSubscriptions(
       session.onVideoRtp.subscribe(async (rtp: RtpPacket) => {
-        if (!sentVideo) {
-          sentVideo = true;
-          this.cameraLogger.debug(`Received video data (${getDurationSeconds(this.start)}s)`);
-        }
         if (!this.videoSwitch?.rewrite(session, rtp)) {
           return;
         }
 
         try {
           const encryptedPacket = this.videoSrtpSession.encrypt(rtp.payload, rtp.header);
-          this.videoSenderState = recordRtpPacket(this.videoSenderState, rtp, 90000);
+          this.firstPictureAt ??= Date.now();
+          this.videoSenderState = recordRtpPacket(this.videoSenderState, rtp);
+          this.recordVideoRun(source, rtp);
           this.videoSplitter.send(encryptedPacket, { port, address }).catch(() => {});
         } catch {
           // ignore
@@ -549,8 +541,6 @@ export class StreamingSession {
   }
 
   private listenForAudioPackets(session: RtpSession, startStreamRequest: StartStreamRequest): void {
-    let sentAudio = false;
-
     const {
       targetAddress: address,
       audio: { port },
@@ -566,11 +556,6 @@ export class StreamingSession {
 
     session.addSubscriptions(
       session.onAudioRtp.subscribe(async (rtp: RtpPacket) => {
-        if (!sentAudio) {
-          sentAudio = true;
-          this.cameraLogger.debug(`Received audio data (${getDurationSeconds(this.start)}s)`);
-        }
-
         try {
           if (rewriteTimestamps) {
             sourceBase ??= rtp.header.timestamp;
@@ -580,7 +565,7 @@ export class StreamingSession {
           }
 
           const encryptedPacket = audioSrtpSession.encrypt(rtp.payload, rtp.header);
-          this.audioSenderState = recordRtpPacket(this.audioSenderState, rtp, this.audioClockRate);
+          this.audioSenderState = recordRtpPacket(this.audioSenderState, rtp);
           this.audioSplitter.send(encryptedPacket, { port, address }).catch(() => {});
         } catch {
           // ignore
@@ -623,7 +608,7 @@ export class StreamingSession {
     const found = serverAddresses.find((address) => address.includes(sourceAddress));
 
     if (!found && serverAddresses.length) {
-      this.cameraLogger.debug(`Source address ${sourceAddress} not found in server addresses`);
+      this.cameraLogger.debug(`[Live] ${this.label} source address ${sourceAddress} not found in server addresses`);
 
       const infos = Object.values(networkInterfaces())
         .flat()
@@ -639,42 +624,65 @@ export class StreamingSession {
 
       const targetAddressFound = infos.find((address) => targetAddresses.includes(address));
       if (targetAddressFound) {
-        this.cameraLogger.debug(`Using target address ${targetAddressFound}`);
+        this.cameraLogger.debug(`[Live] ${this.label} sends from ${targetAddressFound} instead`);
         sourceAddress = targetAddressFound;
       }
-    } else if (found) {
-      this.cameraLogger.debug(`Using source address ${sourceAddress}`);
     }
 
     if (isIPv6(sourceAddress)) {
       sourceAddress = sourceAddress.split('%')[0];
     }
 
-    this.cameraLogger.debug('Session setup:', { sessionID, sourceAddress, targetAddress, addressVersion });
-
     return { socketType, sessionID, sourceAddress, targetAddress, addressVersion };
   }
 
   private logStreamSummary(): void {
-    if (!this.videoSenderState && !this.audioSenderState) return;
-
-    if (this.videoReceiverStats.rrCount === 0 && this.audioReceiverStats.rrCount === 0) {
-      this.cameraLogger.debug(`Live stream summary (${getDurationSeconds(this.start)}s): no RTCP received from the device, return path may be blocked`);
+    if (this.activatedAt === undefined) return;
+    if (this.placeholder) {
+      this.cameraLogger.log(`[Live] ${this.label} ended after ${Math.round(getDurationSeconds(this.activatedAt))}s, placeholder`);
       return;
     }
 
-    const video = summarizeReceiverStats('video', this.videoReceiverStats, this.videoSenderState, 90000, { fps: true });
-    const audio = summarizeReceiverStats(`audio (${this.audioNegotiated})`, this.audioReceiverStats, this.audioSenderState, this.audioClockRate, {
-      expectedPacketsPerSecond: this.audioPacketsPerSecond,
-    });
-    this.cameraLogger.debug(`Live stream summary (${getDurationSeconds(this.start)}s): ${video}; ${audio}`);
+    const sender = this.videoSenderState;
+    const stats = this.videoReceiverStats;
+    const audio = this.audioSenderState;
+    const sound = audio && { packetsSent: audio.packets, packetsLost: this.audioReceiverStats.packetsLost, reports: this.audioReceiverStats.rrCount };
+    this.cameraLogger.log(
+      `[Live] ${this.label} ${viewEnded({
+        seconds: getDurationSeconds(this.activatedAt),
+        firstPicture: this.firstPictureAt === undefined ? undefined : this.firstPictureAt - this.activatedAt,
+        packetsSent: sender?.packets ?? 0,
+        keyframeRequests: stats.pliCount,
+        reception: {
+          packetsLost: stats.packetsLost,
+          reports: stats.rrCount,
+          roundTrip: stats.rttCount ? Math.round(stats.rttSumMs / stats.rttCount) : undefined,
+          requestedBitrate: stats.requestedBitrateMax > 0 ? Math.round(stats.requestedBitrateMax / 1000) : undefined,
+          sound,
+        },
+        ...(sender && sendRates(sender.frames, sender.octets, sendingSeconds(sender))),
+        sent: this.videoRuns.flatMap(({ source, sender: run }) => {
+          const rates = sendRates(run.frames, run.octets, sendingSeconds(run));
+          return rates ? [{ name: sourceRole(source), ...rates }] : [];
+        }),
+        sentInTurn: true,
+      })}`,
+    );
+  }
+
+  private recordVideoRun(source: CameraDeviceSource, rtp: RtpPacket): void {
+    const run = this.videoRuns.at(-1);
+    if (run?.source === source) {
+      run.sender = recordRtpPacket(run.sender, rtp);
+      return;
+    }
+    this.videoRuns.push({ source, sender: recordRtpPacket(undefined, rtp) });
   }
 
   private analyzeRtcpPacket(message: Buffer, kind: 'video' | 'audio'): void {
     if (!isRtcp(message)) return;
 
     const stats = kind === 'video' ? this.videoReceiverStats : this.audioReceiverStats;
-    const clockRate = kind === 'video' ? 90000 : this.audioClockRate;
 
     try {
       const srtcp = kind === 'video' ? this.homekitSrtcpSession : this.homekitAudioSrtcpSession;
@@ -697,9 +705,9 @@ export class StreamingSession {
 
             const packetsLost = cumulativePacketsLost(report);
             if (kind === 'video' && packetsLost > this.lastPacketLoss) {
+              const lost = packetsLost - this.lastPacketLoss;
               this.lastPacketLoss = packetsLost;
-              const jitterMs = Math.round((report.jitter / clockRate) * 1000);
-              this.cameraLogger.debug(`Increased packet loss detected: Total Lost=${packetsLost}, Highest Seq=${report.highestSequence}, Jitter=${jitterMs}ms`);
+              this.cameraLogger.debug(`[Live] ${this.label} ${lossRose(lost, packetsLost)}`);
             }
           }
         } else if (packet instanceof RtcpPayloadSpecificFeedback) {
@@ -715,4 +723,8 @@ export class StreamingSession {
       // ignore
     }
   }
+}
+
+function sendingSeconds(sender: RtpSenderState): number {
+  return (sender.wallclock - sender.firstWallclock) / 1000;
 }

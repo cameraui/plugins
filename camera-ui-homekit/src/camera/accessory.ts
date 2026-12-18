@@ -8,6 +8,7 @@ import {
   AudioStreamingCodecType,
   AudioStreamingSamplerate,
   CameraController,
+  CameraSensorIntent,
   CameraVideoQuality,
   Categories,
   Characteristic,
@@ -15,52 +16,88 @@ import {
   H264Level,
   H264Profile,
   MediaContainerType,
-  SecureVideoController,
+  onCameraProblem,
   Service,
   SRTPCryptoSuites,
-  StreamTierAudioBitDepth,
-  StreamTierAudioSampleRate,
-  StreamTierVideoCodec,
   uuid,
   VideoCodecType,
 } from '../hap.js';
 
-import { advertiserOf, audioPayloadType, baseAdvertiser, secureVideoMaxRemoteSessions, videoPayloadType } from '../constants.js';
+import { advertiserOf, baseAdvertiser } from '../constants.js';
+import { onCameraDebug } from '../utils/hapDebug.js';
 import * as mac from '../utils/mac.js';
 import { captureSnapshot } from '../utils/placeholder.js';
+import { carryOverRecordingMarks } from '../utils/recordingMarks.js';
 import { ServiceNameStore } from '../utils/serviceNames.js';
-import { filterBindAddresses, followInstance, generateValidAccessoryName, pausesRecording, publishedName, shownName, Subscribed } from '../utils/utils.js';
-import { CmafRecordingDelegate } from './cmafRecordingDelegate.js';
-import { MultiTierRtpDelegate } from './multiTierRtpDelegate.js';
+import {
+  filterBindAddresses,
+  followInstance,
+  generateValidAccessoryName,
+  getHdsReason,
+  liveViewBlocked,
+  offersSource,
+  pausesRecording,
+  publishedName,
+  shownName,
+  sizeForAspectRatio,
+  Subscribed,
+  transcodes,
+  TRANSCODING_KEYS,
+  waitForPublish,
+} from '../utils/utils.js';
+import { bitrateAsked, lossRose, sendRates, sourceRole, viewEnded, viewLabel } from './liveLog.js';
 import { RecordingDelegate } from './recordingDelegate.js';
 import { CameraServices } from './services.js';
 import { StreamingDelegate } from './streamingDelegate.js';
-import { WebRtcSessions } from './webrtcSessions.js';
+import { LOW_TIER_KBPS, TIER_AUDIO_KBPS, TierStreams } from './tierStreams.js';
 
-import type { CameraDevice, DeviceStorage, LoggerService, PluginAPI, SensorLike, VideoCodec } from '@camera.ui/sdk';
-import type { CameraControllerOptions, CameraRecordingOptions, MacAddress, MDNSAdvertiser, PublishInfo, SecureVideoUserAgent } from '../hap.js';
+import type { CameraDevice, CameraDeviceSource, DeviceStorage, JsonSchema, LoggerService, PluginAPI, SensorLike, StreamingRole, VideoCodec } from '@camera.ui/sdk';
+import type { CameraControllerOptions, CameraRecordingOptions, CameraVideoTier, MacAddress, MDNSAdvertiser, PublishInfo } from '../hap.js';
 import type HomeKit from '../index.js';
-import type { CameraStorageValues } from '../types.js';
-import type { RecordingAudio } from './recordingSession.js';
-import type { SecureVideoCodec } from './sframeRtp.js';
+import type { CameraStorageValues, HomeKitPath, Transcoding } from '../types.js';
+import type { TierSize, TierSource } from './tierStreams.js';
+
+type HomeKitCodec = 'h264' | 'hevc';
 
 const PROBE_TIMEOUT = 15_000; // only waits for a source whose codec camera.ui has not seen yet, cloud cameras start slowly
-const SECURE_VIDEO_AUDIO_TIER = {
-  identifier: 1,
-  targetAverageBitrate: 24000,
-  sampleRate: StreamTierAudioSampleRate.KHZ_48,
-  bitDepth: StreamTierAudioBitDepth.BITS_16,
-  packetTime: 20,
-  channels: 1,
+// the highest bitrate Apple's guide allows per size, in kbps
+const TIER_BITRATES: [pixels: number, kbps: number][] = [
+  [3840 * 2160, 5000],
+  [2560 * 1440, 3000],
+  [1920 * 1080, 1800],
+  [1280 * 720, 800],
+  [0, 190],
+];
+const TIER_FRAME_RATE = 30;
+const PATH_LABELS: Record<HomeKitPath, string> = { 'secure-video': 'Secure Video (HKSV3)', classic: 'Classic services' };
+const PATH_HINTS: Record<HomeKitPath, string> = {
+  'secure-video': 'Needs iOS 27 and takes HEVC. An H.264 main stream is transcoded, nonstop while recording is on.',
+  classic: 'Also runs on older iOS and takes H.264. An HEVC main stream is transcoded, nonstop while recording is on.',
 };
-const SECURE_VIDEO_CMAF_AUDIO: RecordingAudio = { codec: 'aac' };
+const TRANSCODING_LABELS: Record<Transcoding, string> = { 'when-needed': 'When needed', always: 'Always', 'as-requested': 'As HomeKit asks', never: 'Never' };
+const MAIN_TRANSCODING_HINTS: Partial<Record<Transcoding, string>> = {
+  'when-needed': 'Sent as the camera sends it, transcoded only when HomeKit cannot take the codec.',
+  always: 'Always transcoded, in the size and frame rate of the camera. Puts extra load on the server, on Secure Video also for recordings.',
+  'as-requested': 'Transcoded to the size, frame rate and bitrate HomeKit asks for. Puts extra load on the server, on Secure Video also for recordings.',
+};
+const SUB_TRANSCODING_HINTS: Record<Transcoding, string> = {
+  'when-needed': 'Sent as the camera sends it. When HomeKit cannot take the codec, it is transcoded to the aspect ratio set under Interface.',
+  always: 'Always transcoded, to the aspect ratio set under Interface. Helps when the picture looks stretched after HomeKit switches streams.',
+  'as-requested': 'Transcoded to the size, frame rate and bitrate HomeKit asks for. Puts extra load on the server.',
+  never: 'Never transcoded. If HomeKit cannot take the codec, it does not get this stream.',
+};
+const ROLE_TITLES: Record<StreamingRole, string> = { 'high-resolution': 'High Resolution', 'mid-resolution': 'Mid Resolution', 'low-resolution': 'Low Resolution' };
+const STREAMING_ROLES = Object.keys(ROLE_TITLES) as StreamingRole[];
+
+interface TierPlan extends TierSource {
+  quality: CameraVideoQuality;
+  fallback: TierSize;
+}
 
 export class CameraAccessory extends Subscribed {
   public controller?: CameraController;
-  public secureVideoController?: SecureVideoController;
   public cameraStorage: DeviceStorage<CameraStorageValues>;
   public api: PluginAPI;
-  public secureVideoCodec: SecureVideoCodec = 'hevc';
 
   private logger: LoggerService;
   private cameraLogger: LoggerService;
@@ -71,18 +108,21 @@ export class CameraAccessory extends Subscribed {
   private cameraServices?: CameraServices;
 
   private recordingDelegate?: RecordingDelegate;
-  private multiTierRtp?: MultiTierRtpDelegate;
-  private webrtc?: WebRtcSessions;
   private streamingDelegate?: StreamingDelegate;
+  private problems?: Disposable;
+  private hapDebug?: Disposable;
+  private liveViews = new Set<string>();
 
   private published = false;
   private publishing?: Promise<void>;
+  private republishing?: Promise<void>;
   private cameraSeenOnline = false;
   private instanceId: Promise<string | undefined>;
   private launched: Promise<boolean>;
   private identitySettled = false;
 
-  private sourceCodec: SecureVideoCodec = 'hevc';
+  private path: HomeKitPath = 'secure-video';
+  private sourceCodec: HomeKitCodec = 'hevc';
   private sourceHotMode: boolean;
 
   private attachedSensors = new Map<string, SensorLike>();
@@ -109,8 +149,10 @@ export class CameraAccessory extends Subscribed {
       if (connected) {
         await this.publishAccessory(this.cameraSeenOnline);
         this.cameraSeenOnline = true;
+        this.controller?.updateSourceState('available');
         this.recordingDelegate?.resumePrebuffer();
       } else {
+        this.controller?.updateSourceState('away');
         await this.streamingDelegate?.stopAllSessions();
       }
     });
@@ -134,6 +176,7 @@ export class CameraAccessory extends Subscribed {
     this.cameraDevice.onPropertyChange('sources').subscribe(() => {
       this.followSourceHotMode();
       this.followSourceCodec();
+      this.updateTranscodingSchemas();
     });
 
     this.publishAccessory();
@@ -146,6 +189,18 @@ export class CameraAccessory extends Subscribed {
   public attachSensor(sensor: SensorLike): void {
     this.attachedSensors.set(sensor.id, sensor);
     this.cameraServices?.addSensor(sensor);
+  }
+
+  public learnTierSize(source: CameraDeviceSource, size: TierSize): void {
+    const known = this.cameraStorage.values.tierSizes?.[source._id];
+    if (known?.width === size.width && known.height === size.height) {
+      return;
+    }
+
+    this.cameraLogger.debug(`${sourceRole(source)} streams ${size.width}x${size.height}, HomeKit is told at the next start`);
+    this.cameraStorage.setInternalValue('tierSizes', { ...this.cameraStorage.values.tierSizes, [source._id]: size }).catch((error) => {
+      this.cameraLogger.debug('Could not save the stream size', error);
+    });
   }
 
   public detachSensor(sensorId: string): void {
@@ -216,9 +271,10 @@ export class CameraAccessory extends Subscribed {
           this.cameraLogger.log(`Republishing camera (${this.advertiser})`);
         }
 
-        // the legacy path is H.264 only, forcing it transcodes HEVC cameras
-        this.sourceCodec = await this.detectSecureVideoCodec();
-        this.secureVideoCodec = this.cameraStorage.values.forceLegacyPath ? 'h264' : this.sourceCodec;
+        const codec = await this.detectSourceCodec();
+        this.sourceCodec = homeKitCodecOf(codec);
+        this.path = await this.settlePath(codec);
+        await this.carryOverTranscoding();
         this.setupAccessory();
 
         this.accessory!.on(AccessoryEventTypes.LISTENING, (port: number) => {
@@ -247,6 +303,9 @@ export class CameraAccessory extends Subscribed {
           advertiser: this.advertiser,
         };
 
+        if (this.path === 'secure-video') {
+          await carryOverRecordingMarks(advertiseAddress!, this.accessory!.UUID);
+        }
         await this.accessory!.publish(publishInfo);
 
         this.publishedExternalAccessories.set(advertiseAddress!, this.accessory!);
@@ -290,7 +349,17 @@ export class CameraAccessory extends Subscribed {
     }
   }
 
-  private async republishAccessory(reset?: boolean): Promise<void> {
+  private republishAccessory(reset?: boolean): Promise<void> {
+    const run = this.runRepublishAccessory(reset);
+    this.republishing = run.catch(() => {});
+    return run;
+  }
+
+  private async runRepublishAccessory(reset?: boolean): Promise<void> {
+    if (reset) {
+      await this.cameraStorage.setValue('republishId', randomBytes(8).toString('hex'));
+      await this.cameraStorage.setValue('accessoryPin', mac.randomPinCode());
+    }
     await this.publishing;
     await this.unpublishAccessory(reset);
     await this.publishAccessory(!reset);
@@ -307,12 +376,13 @@ export class CameraAccessory extends Subscribed {
     this.streamingDelegate = undefined;
     this.cameraServices?.cleanup();
     this.cameraServices = undefined;
-    await this.multiTierRtp?.stopAll();
-    this.multiTierRtp = undefined;
-    this.webrtc?.closeAll();
-    this.webrtc = undefined;
-    this.secureVideoController?.removeAllListeners();
-    this.secureVideoController = undefined;
+    this.problems?.[Symbol.dispose]();
+    this.problems = undefined;
+    this.hapDebug?.[Symbol.dispose]();
+    this.hapDebug = undefined;
+    this.controller?.removeAllListeners();
+    this.controller = undefined;
+    this.liveViews.clear();
     this.accessory?.removeAllListeners();
     this.accessory = undefined;
     this.unsubscribe();
@@ -365,21 +435,39 @@ export class CameraAccessory extends Subscribed {
       }),
     );
 
-    this.cameraServices = new CameraServices(this.accessory, this.cameraDevice, this.attachedSensors.values(), this.names);
-    const cmafAudio = this.secureVideoCodec === 'hevc' && this.cameraStorage.values.directUpload ? SECURE_VIDEO_CMAF_AUDIO : undefined;
-    this.recordingDelegate = new RecordingDelegate(this, this.accessory, this.cameraDevice, cmafAudio);
+    this.cameraServices = new CameraServices(this.accessory, this.cameraDevice, this.attachedSensors.values(), this.names, (detected) =>
+      this.controller?.updateMotionDetected(detected),
+    );
 
-    // HKSV3 remote (WebRTC) is HEVC only and the classic path H.264 only, so the main stream codec picks the path
-    if (this.secureVideoCodec === 'hevc') {
-      this.cameraLogger.log('HEVC main stream, using Secure Video (HKSV3)');
-      this.secureVideoController = this.createSecureVideoController(this.cameraServices.motionService);
-      this.accessory.configureController(this.secureVideoController);
+    if (this.path === 'secure-video') {
+      this.cameraLogger.log(this.sourceCodec === 'h264' ? 'Using Secure Video (HKSV3), the H.264 main stream is transcoded to HEVC' : 'Using Secure Video (HKSV3)');
+      this.problems = onCameraProblem(this.accessory.UUID, (problem) => {
+        if (problem.level === 'error') {
+          this.cameraLogger.error(problem.sentence);
+        } else {
+          this.cameraLogger.warn(problem.sentence);
+        }
+      });
+      this.followDebug(this.cameraStorage.values.hapDebug);
+      this.controller = this.createModernController(this.cameraServices.motionService);
     } else {
-      this.cameraLogger.log(this.cameraStorage.values.forceLegacyPath ? 'Legacy path forced by setting' : 'H.264 for HomeKit, using the legacy path');
+      this.cameraLogger.log(this.sourceCodec === 'hevc' ? 'Using the classic services, the HEVC main stream is transcoded to H.264' : 'Using the classic services');
+      this.recordingDelegate = new RecordingDelegate(this, this.accessory, this.cameraDevice);
       this.controller = new CameraController(this.createControllerOptions());
-      this.accessory.configureController(this.controller);
+    }
+    this.accessory.configureController(this.controller);
+    if (!this.cameraDevice.connected) {
+      this.controller.updateSourceState('away');
     }
     this.showCameraOff();
+  }
+
+  private followDebug(enabled: boolean): void {
+    this.hapDebug?.[Symbol.dispose]();
+    this.hapDebug =
+      enabled && this.accessory && this.path === 'secure-video'
+        ? onCameraDebug(this.accessory.UUID, (sentence) => this.cameraLogger.debug(`[HAP] ${sentence}`))
+        : undefined;
   }
 
   private showCameraOff(): void {
@@ -392,9 +480,9 @@ export class CameraAccessory extends Subscribed {
 
   private stopLiveView(): void {
     this.streamingDelegate?.stopAllSessions();
-    this.multiTierRtp?.stopAll();
-    const controller = this.secureVideoController;
-    controller?.activeWebRTCSessions.forEach((sessionIdentifier) => controller.endWebRTCSession(sessionIdentifier));
+    for (const sessionIdentifier of this.liveViews) {
+      this.controller?.forceStopStreamingSession(sessionIdentifier);
+    }
   }
 
   private createCameraStorage(): DeviceStorage<CameraStorageValues> {
@@ -408,6 +496,8 @@ export class CameraAccessory extends Subscribed {
         group: 'Pairing',
         readonly: true,
         onGet: async () => {
+          // the code exists only once the accessory is published: at the start, after a reset or a changed option
+          await waitForPublish(this.republishing, this.publishing);
           return this.published ? (this.accessory?.setupURI() ?? '') : '';
         },
       },
@@ -432,50 +522,96 @@ export class CameraAccessory extends Subscribed {
         color: 'danger',
         onSet: async () => {
           this.cameraLogger.log('Reset pairing...');
-          await this.cameraStorage.setValue('republishId', randomBytes(8).toString('hex'));
-          await this.cameraStorage.setValue('accessoryPin', mac.randomPinCode());
           await this.republishAccessory(true);
         },
       },
       {
-        type: 'boolean',
-        key: 'forceLegacyPath',
-        title: 'Force legacy path',
-        description: 'Always use the classic HomeKit camera services instead of Secure Video (HKSV3). For homes that stay on iOS 26 or older.',
-        group: 'Secure Video',
-        defaultValue: false,
+        type: 'string',
+        key: 'path',
+        title: 'HomeKit path',
+        description: 'The HomeKit services the camera uses, changing them unpairs the camera.',
+        group: 'Video',
+        enum: ['secure-video', 'classic'],
+        enumLabels: PATH_LABELS,
+        enumDescriptions: PATH_HINTS,
         store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Force legacy path:', state);
-          await this.republishAccessory();
+        onSet: async (path: HomeKitPath, previous?: HomeKitPath) => {
+          if (!previous || path === previous) {
+            return;
+          }
+          this.cameraLogger.attention(`HomeKit path changed to ${PATH_LABELS[path]}. Remove the camera from the Home app and add it again with the new code.`);
+          await this.republishAccessory(true);
         },
       },
+      ...STREAMING_ROLES.map((role) => this.transcodingSchema(role)),
       {
         type: 'boolean',
-        key: 'allowTranscodingForMobileData',
-        title: 'Allow transcoding for mobile data',
+        key: 'allowHighRemoteBitrate',
+        title: 'Allow high bitrate for remote view',
         description:
-          'Remote view over LTE needs a small HEVC stream. A low or mid resolution source that is not HEVC is transcoded for it, an HEVC source is always sent as it is.',
-        group: 'Secure Video',
-        condition: { key: 'forceLegacyPath', value: false },
+          'Away from home the main stream is stated at 1.8 Mbit/s at most, so the iPhone takes it also when it sends more. On a weak connection the picture can stall.',
+        group: 'Video',
+        condition: { key: 'path', value: 'secure-video' },
         defaultValue: true,
         store: true,
         onSet: async (state: boolean) => {
-          this.cameraLogger.log('Allow transcoding for mobile data:', state);
+          this.cameraLogger.log('Allow high bitrate for remote view:', state);
         },
       },
       {
         type: 'boolean',
-        key: 'directUpload',
-        title: 'Upload recordings directly',
-        description: 'The plugin uploads HomeKit Secure Video recordings to iCloud itself instead of the home hub. HEVC cameras only.',
-        group: 'Secure Video',
-        condition: { key: 'forceLegacyPath', value: false },
+        key: 'alwaysTranscodeForRecording',
+        title: 'Always transcode recordings',
+        description:
+          'Transcode recordings to H.264 in the size, frame rate and bitrate HomeKit asks for, even when it could take the stream as is. Puts extra load on the server.',
+        group: 'Video',
+        condition: { key: 'path', value: 'classic' },
         defaultValue: false,
         store: true,
         onSet: async (state: boolean) => {
-          this.cameraLogger.log('Upload recordings directly:', state);
-          await this.republishAccessory();
+          this.cameraLogger.log('Always transcode recordings:', state);
+          this.recordingDelegate?.refreshPrebuffer();
+        },
+      },
+      {
+        type: 'boolean',
+        key: 'useHardwareAcceleration',
+        title: 'Use Hardware Acceleration',
+        description: 'Use the GPU for transcoding if one is available. On the classic services this covers the live view, recordings have their own setting.',
+        group: 'Video',
+        defaultValue: true,
+        store: true,
+        onSet: async (state: boolean) => {
+          this.cameraLogger.log('Use hardware acceleration:', state);
+          this.restartTierStreams();
+        },
+      },
+      {
+        type: 'boolean',
+        key: 'useHardwareAccelerationForRecording',
+        title: 'Use Hardware Acceleration for recordings',
+        description: 'Use the GPU when a recording has to be transcoded, if one is available. Turn it off for a camera whose recordings break up.',
+        group: 'Video',
+        condition: { key: 'path', value: 'classic' },
+        defaultValue: true,
+        store: true,
+        onSet: async (state: boolean) => {
+          this.cameraLogger.log('Use hardware acceleration for recordings:', state);
+          this.recordingDelegate?.refreshPrebuffer();
+        },
+      },
+      {
+        type: 'boolean',
+        key: 'hapDebug',
+        title: 'HAP-NodeJS Debug',
+        description: 'Write what HAP-NodeJS does for this camera to its log, as debug entries.',
+        group: 'Video',
+        condition: { key: 'path', value: 'secure-video' },
+        defaultValue: false,
+        store: true,
+        onSet: async (state: boolean) => {
+          this.cameraLogger.log('HAP-NodeJS debug:', state);
+          this.followDebug(state);
         },
       },
       {
@@ -483,7 +619,7 @@ export class CameraAccessory extends Subscribed {
         key: 'accessoryPort',
         title: 'Port',
         description: 'Network port the accessory currently uses.',
-        group: 'Advanced',
+        group: 'Connection',
         readonly: true,
         onGet: async () => {
           return this.accessoryPort;
@@ -494,7 +630,7 @@ export class CameraAccessory extends Subscribed {
         key: 'accessoryPortOverride',
         title: 'Override Port',
         description: 'Force a fixed port (0 = automatic).',
-        group: 'Advanced',
+        group: 'Connection',
         store: true,
         required: false,
         defaultValue: 0,
@@ -509,7 +645,7 @@ export class CameraAccessory extends Subscribed {
         key: 'advertiser',
         title: 'mDNS advertiser',
         description: 'Backend used to announce the accessory on the network.',
-        group: 'Advanced',
+        group: 'Connection',
         store: true,
         defaultValue: baseAdvertiser[0],
         enum: baseAdvertiser,
@@ -540,71 +676,36 @@ export class CameraAccessory extends Subscribed {
         hidden: true,
         defaultValue: '',
       },
-      {
-        type: 'boolean',
-        key: 'alwaysTranscode',
-        title: 'Always transcode',
-        description: 'Transcode live view even when HomeKit could play the camera stream as it is. Puts extra load on the server.',
-        group: 'Advanced',
-        defaultValue: false,
-        store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Always transcode:', state);
-        },
-      },
-      {
-        type: 'boolean',
-        key: 'alwaysTranscodeForRecording',
-        title: 'Always transcode for HKSV',
-        description:
-          'Transcode recordings to H.264 in the size, frame rate and bitrate HomeKit asks for, even when it could take the stream as is. Puts extra load on the server.',
-        group: 'Advanced',
-        defaultValue: false,
-        store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Always transcode for HKSV:', state);
-          this.recordingDelegate?.refreshPrebuffer();
-        },
-      },
-      {
-        type: 'boolean',
-        key: 'streamAsRequested',
-        title: 'Stream as requested',
-        description: 'Send live view in exactly the size, frame rate and bitrate HomeKit asks for. Every live stream is transcoded.',
-        group: 'Advanced',
-        defaultValue: false,
-        store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Stream as requested:', state);
-        },
-      },
-      {
-        type: 'boolean',
-        key: 'useHardwareAcceleration',
-        title: 'Use Hardware Acceleration',
-        description: 'When a live stream has to be transcoded, use the GPU for it if one is available. Streams HomeKit can play as they are go out without transcoding.',
-        group: 'Advanced',
-        defaultValue: true,
-        store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Use hardware acceleration:', state);
-        },
-      },
-      {
-        type: 'boolean',
-        key: 'useHardwareAccelerationForRecording',
-        title: 'Use Hardware Acceleration for HKSV',
-        description:
-          'When a HomeKit Secure Video recording has to be transcoded, use the GPU for it if one is available. Turn it off for a camera whose recordings break up.',
-        group: 'Advanced',
-        defaultValue: true,
-        store: true,
-        onSet: async (state: boolean) => {
-          this.cameraLogger.log('Use hardware acceleration for HKSV:', state);
-          this.recordingDelegate?.refreshPrebuffer();
-        },
-      },
     ]);
+  }
+
+  private transcodingSchema(role: StreamingRole): JsonSchema {
+    const source = this.cameraDevice.sources.find((candidate) => candidate.role === role);
+    const main = source?._id === this.cameraDevice.streamSource._id;
+    const title = `Transcoding (${ROLE_TITLES[role]})`;
+    return {
+      type: 'string',
+      key: TRANSCODING_KEYS[role],
+      title,
+      description: 'How this stream reaches HomeKit.',
+      group: 'Video',
+      enum: main ? ['when-needed', 'always', 'as-requested'] : ['when-needed', 'always', 'as-requested', 'never'],
+      enumLabels: TRANSCODING_LABELS,
+      enumDescriptions: main ? MAIN_TRANSCODING_HINTS : SUB_TRANSCODING_HINTS,
+      hidden: !source,
+      defaultValue: 'when-needed',
+      store: true,
+      onSet: async (transcoding: Transcoding) => {
+        this.cameraLogger.log(`${title}:`, TRANSCODING_LABELS[transcoding]);
+        this.restartTierStreams();
+      },
+    };
+  }
+
+  private async updateTranscodingSchemas(): Promise<void> {
+    for (const role of STREAMING_ROLES) {
+      await this.cameraStorage.changeSchema(TRANSCODING_KEYS[role], this.transcodingSchema(role));
+    }
   }
 
   private followSourceHotMode(): void {
@@ -616,6 +717,14 @@ export class CameraAccessory extends Subscribed {
     this.sourceHotMode = hotMode;
     this.cameraLogger.debug(`Hot mode of the main stream turned ${hotMode ? 'on' : 'off'}`);
     this.recordingDelegate?.refreshPrebuffer();
+
+    this.restartTierStreams();
+  }
+
+  private restartTierStreams(): void {
+    if (this.published && this.path === 'secure-video') {
+      this.republishAccessory();
+    }
   }
 
   private hotMode(): boolean {
@@ -628,7 +737,8 @@ export class CameraAccessory extends Subscribed {
       return;
     }
 
-    if (secureVideoCodecOf(codec) === this.sourceCodec) {
+    if (homeKitCodecOf(codec) === this.sourceCodec) {
+      await this.settlePath(codec);
       return;
     }
 
@@ -636,7 +746,43 @@ export class CameraAccessory extends Subscribed {
     await this.republishAccessory();
   }
 
-  private async detectSecureVideoCodec(): Promise<SecureVideoCodec> {
+  private async settlePath(codec?: VideoCodec): Promise<HomeKitPath> {
+    const { path, forceLegacyPath } = this.cameraStorage.values;
+    if (path) {
+      return path;
+    }
+
+    // a camera stays on the path it ran on before, switching would need pairing again
+    const settled = forceLegacyPath || homeKitCodecOf(codec) === 'h264' ? 'classic' : 'secure-video';
+    if (forceLegacyPath || codec) {
+      await this.cameraStorage.setValue('path', settled);
+      await this.cameraStorage.setInternalValue('forceLegacyPath', undefined);
+      this.cameraLogger.debug(`HomeKit path set to ${PATH_LABELS[settled]}`);
+    }
+    return settled;
+  }
+
+  private async carryOverTranscoding(): Promise<void> {
+    const { path, alwaysTranscode, streamAsRequested, allowTranscodingForMobileData } = this.cameraStorage.values;
+    if (!path || (alwaysTranscode === undefined && streamAsRequested === undefined && allowTranscodingForMobileData === undefined)) {
+      return;
+    }
+
+    if (path === 'classic' && (alwaysTranscode || streamAsRequested)) {
+      for (const key of Object.values(TRANSCODING_KEYS)) {
+        await this.cameraStorage.setInternalValue(key, streamAsRequested ? 'as-requested' : 'always');
+      }
+    }
+    if (path === 'secure-video' && allowTranscodingForMobileData === false) {
+      await this.cameraStorage.setInternalValue(TRANSCODING_KEYS['mid-resolution'], 'never');
+      await this.cameraStorage.setInternalValue(TRANSCODING_KEYS['low-resolution'], 'never');
+    }
+    for (const key of ['alwaysTranscode', 'streamAsRequested', 'allowTranscodingForMobileData']) {
+      await this.cameraStorage.setInternalValue(key, undefined);
+    }
+  }
+
+  private async detectSourceCodec(): Promise<VideoCodec | undefined> {
     const source = this.cameraDevice.streamSource;
     let codec = source.videoCodec;
     if (!codec) {
@@ -652,78 +798,131 @@ export class CameraAccessory extends Subscribed {
     if (codec && codec !== 'H264' && codec !== 'H265') {
       this.cameraLogger.log(`${codec} is neither H.264 nor H.265, HomeKit gets the stream transcoded to H.264`);
     }
-    return secureVideoCodecOf(codec);
+    return codec;
   }
 
-  private createSecureVideoController(motionService: Service): SecureVideoController {
-    const recordingDelegate = this.recordingDelegate!;
-    // iOS reads the size from the SPS and accepts the native copy for any tier, so the tier list is broad
-    const videoTiers = [
-      { identifier: 1, quality: CameraVideoQuality.HIGHEST, width: 3840, height: 2160, frameRate: 30, targetAverageBitrate: 4500, peakBitrate: 5000 },
-      { identifier: 2, quality: CameraVideoQuality.HIGHEST, width: 3840, height: 2160, frameRate: 24, targetAverageBitrate: 4500, peakBitrate: 5000 },
-      { identifier: 3, quality: CameraVideoQuality.HIGH, width: 2560, height: 1440, frameRate: 30, targetAverageBitrate: 2800, peakBitrate: 3000 },
-      { identifier: 4, quality: CameraVideoQuality.HIGH, width: 1920, height: 1080, frameRate: 30, targetAverageBitrate: 1700, peakBitrate: 1800 },
-      { identifier: 5, quality: CameraVideoQuality.MEDIUM, width: 1920, height: 1080, frameRate: 30, targetAverageBitrate: 1700, peakBitrate: 1800 },
-      { identifier: 6, quality: CameraVideoQuality.MEDIUM, width: 1280, height: 720, frameRate: 30, targetAverageBitrate: 768, peakBitrate: 800 },
-      { identifier: 7, quality: CameraVideoQuality.LOW, width: 640, height: 360, frameRate: 30, targetAverageBitrate: 180, peakBitrate: 190 },
-      { identifier: 8, quality: CameraVideoQuality.LOW, width: 640, height: 360, frameRate: 15, targetAverageBitrate: 180, peakBitrate: 190 },
-      { identifier: 9, quality: CameraVideoQuality.LOW, width: 320, height: 240, frameRate: 30, targetAverageBitrate: 180, peakBitrate: 190 },
-      { identifier: 10, quality: CameraVideoQuality.HIGH, width: 1600, height: 1200, frameRate: 30, targetAverageBitrate: 2800, peakBitrate: 3000 },
-      { identifier: 11, quality: CameraVideoQuality.MEDIUM, width: 1440, height: 1080, frameRate: 30, targetAverageBitrate: 1700, peakBitrate: 1800 },
-      { identifier: 12, quality: CameraVideoQuality.LOW, width: 640, height: 480, frameRate: 30, targetAverageBitrate: 180, peakBitrate: 190 },
-      { identifier: 13, quality: CameraVideoQuality.HIGH, width: 1080, height: 1920, frameRate: 30, targetAverageBitrate: 1700, peakBitrate: 1800 },
-      { identifier: 14, quality: CameraVideoQuality.LOW, width: 360, height: 640, frameRate: 30, targetAverageBitrate: 180, peakBitrate: 190 },
-      { identifier: 15, quality: CameraVideoQuality.HIGH, width: 1440, height: 1440, frameRate: 30, targetAverageBitrate: 2800, peakBitrate: 3000 },
-      { identifier: 16, quality: CameraVideoQuality.LOW, width: 480, height: 480, frameRate: 30, targetAverageBitrate: 180, peakBitrate: 190 },
-    ];
-
-    const codec = this.secureVideoCodec;
-    this.multiTierRtp = new MultiTierRtpDelegate(this, this.cameraDevice, { codec, videoTiers, audioTier: SECURE_VIDEO_AUDIO_TIER, videoPayloadType, audioPayloadType });
-    this.webrtc = new WebRtcSessions(this, this.cameraDevice, videoTiers);
-
-    const sensorUUID = uuid.generate(`${this.cameraDevice.id}-sensor`);
-    const cmafDelegate = this.cameraStorage.values.directUpload ? new CmafRecordingDelegate(this.cameraDevice, recordingDelegate) : undefined;
-
-    const controller = new SecureVideoController({
-      sensor: {
-        uuid: sensorUUID,
-        width: 3840,
-        height: 2160,
-      },
-      video: {
-        codec: codec === 'h264' ? StreamTierVideoCodec.H264 : StreamTierVideoCodec.H265,
-        payloadType: videoPayloadType,
-        tiers: videoTiers,
-      },
-      audio: {
-        payloadType: audioPayloadType,
-        tier: SECURE_VIDEO_AUDIO_TIER,
-        twoWayAudio: true,
-      },
-      webrtc: { delegate: this.webrtc, maxSessions: secureVideoMaxRemoteSessions },
-      rtp: { delegate: this.multiTierRtp },
-      recording: { options: this.createRecordingOptions(), delegate: recordingDelegate },
-      ...(cmafDelegate ? { ingest: { delegate: cmafDelegate, userAgent: () => this.secureVideoUserAgent() } } : {}),
-      motionService,
-      snapshot: () => captureSnapshot(this.cameraDevice, this.eventActive),
+  private createModernController(motionService: Service): CameraController {
+    const plans = this.tierPlans();
+    const main = this.tierSize(plans[0]);
+    const tiers: CameraVideoTier[] = plans.map((plan, index) => {
+      const size = this.tierSize(plan);
+      const bitrate = plan.quality === CameraVideoQuality.LOW ? LOW_TIER_KBPS : TIER_BITRATES.find(([pixels]) => size.width * size.height >= pixels)![1];
+      return { id: plan.tierId, width: size.width, height: size.height, frameRate: TIER_FRAME_RATE, bitrate, quality: plan.quality, use: index === 0 ? 'both' : 'view' };
     });
+
+    const streamSource = this.cameraDevice.streamSource;
+    const talkback = !streamSource.backchannelDisabled && (!streamSource.videoCodec || !!streamSource.backchannelAudioCodec);
+
+    const controller = new CameraController({
+      cameraCapabilities: {
+        videoSensors: [
+          {
+            uuid: uuid.generate(`${this.cameraDevice.id}-sensor`),
+            dimensions: { width: main.width, height: main.height },
+            intent: CameraSensorIntent.MAIN,
+            tiers,
+            audio: { bitrate: TIER_AUDIO_KBPS },
+          },
+        ],
+        streaming: { delegate: new TierStreams(this, this.cameraDevice, plans, tiers, talkback) },
+        snapshot: () => captureSnapshot(this.cameraDevice, this.eventActive),
+        recording: { prebuffer: this.hotMode() },
+      },
+      sensors: { motion: motionService },
+    });
+
+    controller.on('live-view-started', ({ sessionIdentifier }) => {
+      this.liveViews.add(sessionIdentifier);
+      if (liveViewBlocked(this.cameraDevice)) {
+        controller.forceStopStreamingSession(sessionIdentifier);
+      }
+    });
+    controller.on('live-view-ended', ({ sessionIdentifier }) => this.liveViews.delete(sessionIdentifier));
+    controller.on('operating-mode-change', ({ field, value, reason }) => this.cameraLogger.debug(`[HKSV] ${field} ${value} (${reason})`));
+    this.logModernViews(controller, plans, tiers);
 
     return controller;
   }
 
-  private secureVideoUserAgent(): SecureVideoUserAgent {
-    const information = this.accessory?.getService(Service.AccessoryInformation);
-    const read = (characteristic: typeof Characteristic.Manufacturer) => {
-      const value = information?.getCharacteristic(characteristic).value;
-      return typeof value === 'string' ? value : '';
+  private logModernViews(controller: CameraController, plans: TierPlan[], tiers: CameraVideoTier[]): void {
+    const tierName = (tierId: number) => {
+      const plan = plans.find((candidate) => candidate.tierId === tierId);
+      return plan ? `tier ${tierId} ${sourceRole(plan.source)}` : `tier ${tierId}`;
     };
-    // the iCloud ingest wants the firmware exactly as in the accessory information
-    return {
-      software: 'cameraui-homekit',
-      vendor: read(Characteristic.Manufacturer),
-      model: read(Characteristic.Model),
-      firmwareVersion: read(Characteristic.FirmwareRevision),
-    };
+
+    controller.on('live-view-started', (view) => {
+      const label = viewLabel(view.sessionIdentifier);
+      if (view.where === 'away') {
+        this.cameraLogger.log(`[Live] View ${label} from away: WebRTC, ${tiers.length} ${tiers.length === 1 ? 'tier' : 'tiers'}`);
+        return;
+      }
+      const tier = tiers.find(({ id }) => id === view.tierId);
+      this.cameraLogger.log(`[Live] View ${label} at home: ${tierName(view.tierId)}, ${tier?.width}x${tier?.height}, ${tier?.bitrate} kbit/s`);
+    });
+
+    controller.on('live-view-tier-change', ({ sessionIdentifier, tierId, previousTierId }) => {
+      this.cameraLogger.log(`[Live] ${viewLabel(sessionIdentifier)} ${previousTierId === undefined ? 'on' : 'switched to'} ${tierName(tierId)}`);
+    });
+
+    controller.on('live-view-bitrate-request', ({ sessionIdentifier, bitrate, sentBitrate }) => {
+      this.cameraLogger.debug(`[Live] ${viewLabel(sessionIdentifier)} ${bitrateAsked(bitrate, sentBitrate)}`);
+    });
+
+    controller.on('live-view-loss', ({ sessionIdentifier, lost, packetsLost }) => {
+      this.cameraLogger.debug(`[Live] ${viewLabel(sessionIdentifier)} ${lossRose(lost, packetsLost)}`);
+    });
+
+    controller.on('live-view-ended', ({ sessionIdentifier, statistics }) => {
+      if (!statistics) return;
+      const label = viewLabel(sessionIdentifier);
+      const sending = statistics.seconds - (statistics.firstPicture ?? 0) / 1000;
+      const rates = sendRates(statistics.framesSent, statistics.octetsSent, sending);
+      const viewed = statistics.tierIds?.length ? statistics.tierIds.map(tierName).join(', then ') : tiers.length === 1 ? tierName(tiers[0].id) : 'tier unknown';
+      const sent = statistics.tiers?.flatMap(({ tierId, framesSent, octetsSent }) => {
+        const tierRates = framesSent > 0 && sendRates(framesSent, octetsSent, sending);
+        return tierRates ? [{ name: tierName(tierId), ...tierRates }] : [];
+      });
+      const away = statistics.tierIds && { viewed, sent };
+      this.cameraLogger.log(`[Live] ${label} ${viewEnded({ ...statistics, ...rates, ...away })}`);
+    });
+
+    controller.on('recording-started', ({ streamId, tierIds }) => this.cameraLogger.log(`[HKSV] Recording ${streamId} started on ${tierName(tierIds[0])}`));
+
+    controller.on('recording-ended', ({ streamId, outcome, reason, segments }) => {
+      const closed = reason === undefined ? '' : ` (${getHdsReason(reason)})`;
+      const line = `[HKSV] Recording ${streamId} ended: ${segments} ${segments === 1 ? 'segment' : 'segments'}${outcome === 'ended' ? '' : `, ${outcome}${closed}`}`;
+      if (outcome === 'failed' || outcome === 'gap') {
+        this.cameraLogger.warn(line);
+      } else {
+        this.cameraLogger.log(line);
+      }
+    });
+  }
+
+  private tierPlans(): TierPlan[] {
+    const { streamSource, midResolutionSource, lowResolutionSource } = this.cameraDevice;
+    const storage = this.cameraStorage.values;
+    const plans: TierPlan[] = [{ tierId: 1, source: streamSource, quality: CameraVideoQuality.HIGH, fallback: { width: 1920, height: 1080 } }];
+    const candidates = [
+      { source: midResolutionSource, quality: CameraVideoQuality.MEDIUM, fallback: { width: 1280, height: 720 } },
+      { source: lowResolutionSource, quality: CameraVideoQuality.LOW, fallback: { width: 640, height: 360 } },
+    ];
+    for (const { source, quality, fallback } of candidates) {
+      if (source && offersSource(this.cameraDevice, storage, source, 'H265') && !plans.some((plan) => plan.source._id === source._id)) {
+        plans.push({ tierId: plans.length + 1, source, quality, fallback });
+      }
+    }
+    return plans;
+  }
+
+  private tierSize(plan: TierPlan): TierSize {
+    const learned = this.cameraStorage.values.tierSizes?.[plan.source._id];
+    const size = learned ? { width: learned.width, height: learned.height } : plan.fallback;
+    if (plan.tierId === 1 || !transcodes(this.cameraDevice, this.cameraStorage.values, plan.source, 'H265')) {
+      return size;
+    }
+    // HomeKit keeps the frame of the first tier it shows, a sub stream in another aspect ratio looks stretched after a switch
+    return sizeForAspectRatio(size, this.cameraDevice.interfaceSettings.aspectRatio);
   }
 
   private createControllerOptions(): CameraControllerOptions {
@@ -815,6 +1014,6 @@ export class CameraAccessory extends Subscribed {
   }
 }
 
-function secureVideoCodecOf(codec?: VideoCodec): SecureVideoCodec {
+function homeKitCodecOf(codec?: VideoCodec): HomeKitCodec {
   return !codec || codec === 'H265' ? 'hevc' : 'h264';
 }

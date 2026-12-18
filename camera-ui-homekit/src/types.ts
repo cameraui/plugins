@@ -1,3 +1,5 @@
+import type { TierSize } from './camera/tierStreams.js';
+
 export interface PluginStorageValues {
   bridgePin: string;
   bridgePortOverride: number;
@@ -10,6 +12,7 @@ export interface PluginStorageValues {
   hiddenZones?: string[];
   serviceNames?: ServiceNames;
   seenInstanceId?: string;
+  tierSizes?: Record<string, TierSize>;
 }
 
 export interface BridgedDeviceIdentity {
@@ -39,6 +42,12 @@ export interface ServiceName {
 
 export type ServiceNames = Record<string, ServiceName>;
 
+export type HomeKitPath = 'secure-video' | 'classic';
+
+export type Transcoding = 'when-needed' | 'always' | 'as-requested' | 'never';
+
+export type TranscodingKey = 'transcodingHigh' | 'transcodingMid' | 'transcodingLow';
+
 export interface CameraStorageValues {
   accessoryPin: string;
   accessoryPortOverride: number;
@@ -46,13 +55,19 @@ export interface CameraStorageValues {
   republishId: string;
   useHardwareAcceleration: boolean;
   useHardwareAccelerationForRecording: boolean;
-  forceLegacyPath: boolean;
-  directUpload: boolean;
-  allowTranscodingForMobileData: boolean;
-  alwaysTranscode: boolean;
-  streamAsRequested: boolean;
+  path?: HomeKitPath;
+  forceLegacyPath?: boolean;
+  transcodingHigh: Transcoding;
+  transcodingMid: Transcoding;
+  transcodingLow: Transcoding;
+  allowHighRemoteBitrate: boolean;
+  hapDebug: boolean;
   alwaysTranscodeForRecording: boolean;
+  alwaysTranscode?: boolean;
+  streamAsRequested?: boolean;
+  allowTranscodingForMobileData?: boolean;
   advertiser: string;
   serviceNames?: ServiceNames;
   seenInstanceId?: string;
+  tierSizes?: Record<string, TierSize>;
 }

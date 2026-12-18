@@ -6,7 +6,7 @@ import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, Categories, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { ServiceNameStore } from '../utils/serviceNames.js';
-import { filterBindAddresses, publishedName, withEntry } from '../utils/utils.js';
+import { filterBindAddresses, publishedName, waitForPublish, withEntry } from '../utils/utils.js';
 import { TelevisionServices } from './services.js';
 
 import type { DeviceStorage, Disposable, JsonSchema, LoggerService, MediaPlayerControlLike, PluginAPI } from '@camera.ui/sdk';
@@ -33,6 +33,7 @@ export class TelevisionAccessory {
   private published = false;
   private group?: string;
   private queue = Promise.resolve();
+  private publishing?: Promise<void>;
   private subscriptions: Disposable[];
 
   constructor(
@@ -62,11 +63,12 @@ export class TelevisionAccessory {
   }
 
   public republish(): Promise<void> {
-    return this.run(async () => {
+    this.publishing = this.run(async () => {
       if (!this.active) return;
       await this.unpublish();
       await this.publish(true);
     });
+    return this.publishing;
   }
 
   public remove(): Promise<void> {
@@ -117,7 +119,8 @@ export class TelevisionAccessory {
     this.group = this.groupLabel();
     this.groups.set(this.player.id, this.group);
     for (const schema of this.settings()) await this.storage.addSchema(schema);
-    await this.publish();
+    this.publishing = this.publish();
+    await this.publishing;
   }
 
   private async drop(): Promise<void> {
@@ -138,7 +141,6 @@ export class TelevisionAccessory {
     this.logger.log(`Reset pairing of TV ${this.name}...`);
     await this.forget();
     await this.publish();
-    await this.regroup();
   }
 
   private async forget(): Promise<void> {
@@ -296,6 +298,7 @@ export class TelevisionAccessory {
         group,
         readonly: true,
         onGet: async () => {
+          await waitForPublish(this.publishing);
           return this.published ? (this.accessory?.setupURI() ?? '') : '';
         },
       },
@@ -317,7 +320,11 @@ export class TelevisionAccessory {
         description: 'Unpair and generate a new pairing code.',
         group,
         color: 'danger',
-        onSet: () => this.run(() => this.resetPairing()),
+        onSet: async () => {
+          this.publishing = this.run(() => this.resetPairing());
+          await this.publishing;
+          await this.run(() => this.regroup());
+        },
       },
     ];
   }

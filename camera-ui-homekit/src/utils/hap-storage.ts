@@ -2,11 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { DeviceStorage, LoggerService } from '@camera.ui/sdk';
-import type { HAPStorageBackend } from '../hap.js';
+import type { HAPStore } from '../hap.js';
 
 const STORAGE_KEY = 'hap';
 
-export class PluginHapStorage implements HAPStorageBackend {
+export class PluginHapStorage implements HAPStore {
   private readonly items = new Map<string, unknown>();
   private persisted: Record<string, unknown>;
 
@@ -31,12 +31,12 @@ export class PluginHapStorage implements HAPStorageBackend {
     return this.items.get(key);
   }
 
-  public setItemSync(key: string, value: unknown): void {
+  public async setItem(key: string, value: unknown): Promise<void> {
     this.write({ ...this.persisted, [key]: JSON.parse(JSON.stringify(value)) });
     this.items.set(key, value);
   }
 
-  public removeItemSync(key: string): void {
+  public async removeItem(key: string): Promise<void> {
     if (key in this.persisted) {
       const { [key]: _removed, ...rest } = this.persisted;
       this.write(rest);
