@@ -487,6 +487,10 @@ func (c *reolinkCamera) recorderPosition() (channel int, uid string) {
 
 func (c *reolinkCamera) followChannel(infos []baichuan.ChannelInfo) {
 	channel, uid := c.recorderPosition()
+	// both channels of a Duo carry its UID, so a list without this channel could pull it onto the other lens
+	if !slices.ContainsFunc(infos, func(info baichuan.ChannelInfo) bool { return info.Channel == channel }) {
+		return
+	}
 	if uid == "" {
 		c.learnChannelUID(connectedUID(infos, channel))
 		return
