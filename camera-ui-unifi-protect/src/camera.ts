@@ -36,8 +36,8 @@ export function cameraConfig(config: ProtectCameraConfig, packageCamera: boolean
       name: channel.name,
       role: STREAM_ROLES[Math.min(index, STREAM_ROLES.length - 1)],
       useForSnapshot: false,
-      hotMode: false,
-      preload: false,
+      hotMode: true,
+      preload: true,
       urls,
     })),
   };
