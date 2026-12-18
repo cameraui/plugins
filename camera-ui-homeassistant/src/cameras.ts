@@ -326,25 +326,27 @@ export function cameraConfig(group: CameraGroup, registry: Registry, states: Rea
   const device = group.device;
   const entities = [...deviceEntities(registry, states, group, doorbellIds).values()];
   const kinds = detectionKinds(group, entities);
+  const isCloud = isCloudPlatform(group.platform);
+  const battery = isBatteryPowered(registry, states, device?.id, doorbellIds);
   return {
     name: group.name,
     nativeId: group.nativeId,
     type: kinds.has('doorbell') ? 'doorbell' : 'camera',
-    isCloud: isCloudPlatform(group.platform),
+    isCloud,
     info: {
       manufacturer: device?.manufacturer ?? undefined,
       model: device?.model ?? undefined,
       hardware: device?.hw_version ?? undefined,
       serialNumber: device?.serial_number ?? undefined,
       firmwareVersion: device?.sw_version ?? undefined,
-      power: isBatteryPowered(registry, states, device?.id, doorbellIds) ? 'battery' : 'mains',
+      power: battery ? 'battery' : 'mains',
     },
     sources: group.streams.map((stream, index) => ({
       name: stream.name,
       role: stream.role,
       useForSnapshot: index === 0,
-      hotMode: false,
-      preload: false,
+      hotMode: !battery && !isCloud,
+      preload: !battery && !isCloud,
     })),
   };
 }

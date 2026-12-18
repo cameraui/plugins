@@ -1,3 +1,7 @@
+## [1.2.2]
+
+- **New cameras from Home Assistant start with Keep streams ready on.** That goes for wired cameras that stream locally, battery and cloud cameras keep it off. The live view opens faster, and HomeKit Secure Video clips begin with the seconds before the motion. Cameras you added before keep their setting.
+
 ## [1.2.1]
 
 **Needs camera.ui 2.6.1.**
