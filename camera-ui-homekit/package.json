@@ -25,10 +25,10 @@
     "chacha": "^2.1.0",
     "pick-port": "^2.2.1",
     "save": "^2.9.0",
-    "werift": "^0.29.3"
+    "werift": "^0.29.4"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.8",
+    "@camera.ui/cli": "^0.2.9",
     "@camera.ui/sdk": "^1.5.6",
     "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "26.6.12",
