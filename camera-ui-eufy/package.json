@@ -36,8 +36,8 @@
     "globals": "^17.15.0",
     "node-av": "^7.1.0",
     "prettier": "^3.10.2",
-    "rimraf": "^6.1.4",
-    "tsx": "^4.23.15",
+    "rimraf": "^6.1.5",
+    "tsx": "^4.23.16",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.75.0",
     "updates": "^20.1.0"
