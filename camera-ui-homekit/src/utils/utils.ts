@@ -1,7 +1,7 @@
 import { Disposable, SensorType } from '@camera.ui/sdk';
 import { networkInterfaces } from 'node:os';
 
-import { Characteristic, HAPStatus, HapStatusError, HDSProtocolSpecificErrorReason, Perms } from '../hap.js';
+import { AccessoryEventTypes, Characteristic, HAPStatus, HapStatusError, HDSProtocolSpecificErrorReason, Perms } from '../hap.js';
 
 import type {
   AirPurifierControlLike,
@@ -32,7 +32,7 @@ import type {
   WaterHeaterControlLike,
 } from '@camera.ui/sdk';
 import type { TierSize } from '../camera/tierStreams.js';
-import type { H264Level, H264Profile, Service } from '../hap.js';
+import type { Accessory, H264Level, H264Profile, Service } from '../hap.js';
 import type { CameraStorageValues, Transcoding, TranscodingKey } from '../types.js';
 
 export const TRANSCODING_KEYS: Record<StreamingRole, TranscodingKey> = {
@@ -142,6 +142,14 @@ export function filterBindAddresses(addresses: string[], logger: LoggerService):
     logger.warn(`Ignoring configured server address(es) not present on this machine: ${dropped.join(', ')} (found: ${found.join(', ') || 'none'})`);
   }
   return usable;
+}
+
+export function showSetupCodeWhileUnpaired(accessory: Accessory, logger: LoggerService, name: string, pin: string): void {
+  const show = () => logger.log(`Not paired, add ${name} in the Home app with setup code ${pin}`);
+  accessory.on(AccessoryEventTypes.LISTENING, () => {
+    if (!accessory._accessoryInfo?.paired()) show();
+  });
+  accessory.on(AccessoryEventTypes.UNPAIRED, show);
 }
 
 export async function waitForPublish(...publishes: (Promise<unknown> | undefined)[]): Promise<void> {

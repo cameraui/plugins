@@ -6,7 +6,7 @@ import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, Categories, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { ServiceNameStore } from '../utils/serviceNames.js';
-import { filterBindAddresses, publishedName, waitForPublish, withEntry } from '../utils/utils.js';
+import { filterBindAddresses, publishedName, showSetupCodeWhileUnpaired, waitForPublish, withEntry } from '../utils/utils.js';
 import { TelevisionServices } from './services.js';
 
 import type { DeviceStorage, Disposable, JsonSchema, LoggerService, MediaPlayerControlLike, PluginAPI } from '@camera.ui/sdk';
@@ -189,8 +189,8 @@ export class TelevisionAccessory {
       accessory.on(AccessoryEventTypes.LISTENING, (port: number) => {
         this.port = port;
         this.logger.debug(`TV ${this.name} is running on port ${port}`);
-        this.logger.log(`Please add the TV ${this.name} manually in Home app. Setup Code: ${identity.pin}`);
       });
+      showSetupCodeWhileUnpaired(accessory, this.logger, `the TV ${this.name}`, identity.pin);
 
       const addresses = filterBindAddresses(await this.api.coreManager.getServerAddresses(), this.logger);
       await accessory.publish({

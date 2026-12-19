@@ -39,6 +39,7 @@ import {
   pausesRecording,
   publishedName,
   shownName,
+  showSetupCodeWhileUnpaired,
   sizeForAspectRatio,
   Subscribed,
   transcodes,
@@ -60,6 +61,7 @@ import type { TierSize, TierSource } from './tierStreams.js';
 type HomeKitCodec = 'h264' | 'hevc';
 
 const PROBE_TIMEOUT = 15_000; // only waits for a source whose codec camera.ui has not seen yet, cloud cameras start slowly
+const RECOVERY_WAIT = 30_000; // HAP-NodeJS holds the running tiers this long after 'recovering'
 // the highest bitrate Apple's guide allows per size, in kbps
 const TIER_BITRATES: [pixels: number, kbps: number][] = [
   [3840 * 2160, 5000],
@@ -94,6 +96,14 @@ interface TierPlan extends TierSource {
   fallback: TierSize;
 }
 
+interface ModernBuild {
+  plans: TierPlan[];
+  tiers: CameraVideoTier[];
+  talkback: boolean;
+  prebuffer: boolean;
+  signature: string;
+}
+
 export class CameraAccessory extends Subscribed {
   public controller?: CameraController;
   public cameraStorage: DeviceStorage<CameraStorageValues>;
@@ -112,6 +122,10 @@ export class CameraAccessory extends Subscribed {
   private problems?: Disposable;
   private hapDebug?: Disposable;
   private liveViews = new Set<string>();
+  private recordings = new Set<string>();
+  private controllerSignature?: string;
+  private pendingRebuild?: string;
+  private awayTimer?: NodeJS.Timeout;
 
   private published = false;
   private publishing?: Promise<void>;
@@ -122,6 +136,7 @@ export class CameraAccessory extends Subscribed {
   private identitySettled = false;
 
   private path: HomeKitPath = 'secure-video';
+  private fellBack = false;
   private sourceCodec: HomeKitCodec = 'hevc';
   private sourceHotMode: boolean;
 
@@ -147,13 +162,14 @@ export class CameraAccessory extends Subscribed {
 
     this.cameraDevice.onConnected.subscribe(async (connected) => {
       if (connected) {
+        clearTimeout(this.awayTimer);
+        this.awayTimer = undefined;
         await this.publishAccessory(this.cameraSeenOnline);
         this.cameraSeenOnline = true;
         this.controller?.updateSourceState('available');
         this.recordingDelegate?.resumePrebuffer();
       } else {
-        this.controller?.updateSourceState('away');
-        await this.streamingDelegate?.stopAllSessions();
+        await this.sourceLost();
       }
     });
 
@@ -173,10 +189,12 @@ export class CameraAccessory extends Subscribed {
       }
     });
 
-    this.cameraDevice.onPropertyChange('sources').subscribe(() => {
+    this.cameraDevice.onPropertyChange('sources').subscribe(async () => {
       this.followSourceHotMode();
-      this.followSourceCodec();
       this.updateTranscodingSchemas();
+      if (!(await this.followSourceCodec())) {
+        this.followControllerOptions('The sources changed');
+      }
     });
 
     this.publishAccessory();
@@ -197,10 +215,12 @@ export class CameraAccessory extends Subscribed {
       return;
     }
 
-    this.cameraLogger.debug(`${sourceRole(source)} streams ${size.width}x${size.height}, HomeKit is told at the next start`);
-    this.cameraStorage.setInternalValue('tierSizes', { ...this.cameraStorage.values.tierSizes, [source._id]: size }).catch((error) => {
-      this.cameraLogger.debug('Could not save the stream size', error);
-    });
+    this.cameraStorage
+      .setInternalValue('tierSizes', { ...this.cameraStorage.values.tierSizes, [source._id]: size })
+      .then(() => this.followControllerOptions(`${sourceRole(source)} streams ${size.width}x${size.height}`))
+      .catch((error) => {
+        this.cameraLogger.debug('Could not save the stream size', error);
+      });
   }
 
   public detachSensor(sensorId: string): void {
@@ -217,6 +237,10 @@ export class CameraAccessory extends Subscribed {
 
   private get advertiser(): MDNSAdvertiser {
     return advertiserOf(this.cameraStorage.values.advertiser);
+  }
+
+  private get cameraOff(): boolean {
+    return this.cameraDevice.disabled || pausesRecording(this.cameraDevice.privacy);
   }
 
   private async stopAccessory(destroy?: boolean): Promise<void> {
@@ -274,14 +298,15 @@ export class CameraAccessory extends Subscribed {
         const codec = await this.detectSourceCodec();
         this.sourceCodec = homeKitCodecOf(codec);
         this.path = await this.settlePath(codec);
+        this.fellBack = false;
         await this.carryOverTranscoding();
         this.setupAccessory();
 
         this.accessory!.on(AccessoryEventTypes.LISTENING, (port: number) => {
           this.accessoryPort = port;
           this.cameraLogger.debug(`is running on port ${port}`);
-          this.cameraLogger.log(`Please add the camera manually in Home app. Setup Code: ${accessoryPin}`);
         });
+        showSetupCodeWhileUnpaired(this.accessory!, this.cameraLogger, 'the camera', accessoryPin!);
 
         const addresses = filterBindAddresses(await this.api.coreManager.getServerAddresses(), this.cameraLogger);
         let bind = addresses.length ? addresses : undefined;
@@ -383,6 +408,11 @@ export class CameraAccessory extends Subscribed {
     this.controller?.removeAllListeners();
     this.controller = undefined;
     this.liveViews.clear();
+    this.recordings.clear();
+    this.pendingRebuild = undefined;
+    this.controllerSignature = undefined;
+    clearTimeout(this.awayTimer);
+    this.awayTimer = undefined;
     this.accessory?.removeAllListeners();
     this.accessory = undefined;
     this.unsubscribe();
@@ -440,7 +470,6 @@ export class CameraAccessory extends Subscribed {
     );
 
     if (this.path === 'secure-video') {
-      this.cameraLogger.log(this.sourceCodec === 'h264' ? 'Using Secure Video (HKSV3), the H.264 main stream is transcoded to HEVC' : 'Using Secure Video (HKSV3)');
       this.problems = onCameraProblem(this.accessory.UUID, (problem) => {
         if (problem.level === 'error') {
           this.cameraLogger.error(problem.sentence);
@@ -449,7 +478,10 @@ export class CameraAccessory extends Subscribed {
         }
       });
       this.followDebug(this.cameraStorage.values.hapDebug);
-      this.controller = this.createModernController(this.cameraServices.motionService);
+      this.controller = this.tryModernController(this.cameraServices.motionService);
+    }
+    if (this.controller) {
+      this.cameraLogger.log(this.sourceCodec === 'h264' ? 'Using Secure Video (HKSV3), the H.264 main stream is transcoded to HEVC' : 'Using Secure Video (HKSV3)');
     } else {
       this.cameraLogger.log(this.sourceCodec === 'hevc' ? 'Using the classic services, the HEVC main stream is transcoded to H.264' : 'Using the classic services');
       this.recordingDelegate = new RecordingDelegate(this, this.accessory, this.cameraDevice);
@@ -470,9 +502,39 @@ export class CameraAccessory extends Subscribed {
         : undefined;
   }
 
+  private tryModernController(motionService: Service): CameraController | undefined {
+    try {
+      const build = this.modernBuild();
+      const controller = this.createModernController(motionService, build);
+      this.controllerSignature = build.signature;
+      return controller;
+    } catch (error) {
+      this.cameraLogger.error('Secure Video could not be set up, the camera runs on the classic services until the next start', error);
+      this.problems?.[Symbol.dispose]();
+      this.problems = undefined;
+      this.path = 'classic';
+      this.fellBack = true;
+      this.followDebug(false);
+      return undefined;
+    }
+  }
+
+  private async sourceLost(): Promise<void> {
+    if (this.path === 'classic') {
+      await this.streamingDelegate?.stopAllSessions();
+      return;
+    }
+
+    this.controller?.updateSourceState('recovering');
+    clearTimeout(this.awayTimer);
+    this.awayTimer = setTimeout(() => {
+      this.awayTimer = undefined;
+      this.controller?.updateSourceState('away');
+    }, RECOVERY_WAIT);
+  }
+
   private showCameraOff(): void {
-    const off = this.cameraDevice.disabled || pausesRecording(this.cameraDevice.privacy);
-    const value = off ? Characteristic.ManuallyDisabled.DISABLED : Characteristic.ManuallyDisabled.ENABLED;
+    const value = this.cameraOff ? Characteristic.ManuallyDisabled.DISABLED : Characteristic.ManuallyDisabled.ENABLED;
     for (const service of [Service.CameraOperatingMode, Service.CameraGlobalOperatingMode]) {
       this.accessory?.getService(service)?.updateCharacteristic(Characteristic.ManuallyDisabled, value);
     }
@@ -529,7 +591,7 @@ export class CameraAccessory extends Subscribed {
         type: 'string',
         key: 'path',
         title: 'HomeKit path',
-        description: 'The HomeKit services the camera uses, changing them unpairs the camera.',
+        description: 'The HomeKit services the camera uses, the pairing stays when you change them.',
         group: 'Video',
         enum: ['secure-video', 'classic'],
         enumLabels: PATH_LABELS,
@@ -539,8 +601,10 @@ export class CameraAccessory extends Subscribed {
           if (!previous || path === previous) {
             return;
           }
-          this.cameraLogger.attention(`HomeKit path changed to ${PATH_LABELS[path]}. Remove the camera from the Home app and add it again with the new code.`);
-          await this.republishAccessory(true);
+          this.cameraLogger.log(
+            `HomeKit path changed to ${PATH_LABELS[path]}, republishing. Home can take up to a minute to catch up, reopen the Home app if live view doesn't start`,
+          );
+          await this.republishAccessory();
         },
       },
       ...STREAMING_ROLES.map((role) => this.transcodingSchema(role)),
@@ -583,7 +647,7 @@ export class CameraAccessory extends Subscribed {
         store: true,
         onSet: async (state: boolean) => {
           this.cameraLogger.log('Use hardware acceleration:', state);
-          this.restartTierStreams();
+          this.applyToController();
         },
       },
       {
@@ -697,7 +761,7 @@ export class CameraAccessory extends Subscribed {
       store: true,
       onSet: async (transcoding: Transcoding) => {
         this.cameraLogger.log(`${title}:`, TRANSCODING_LABELS[transcoding]);
-        this.restartTierStreams();
+        this.applyToController();
       },
     };
   }
@@ -717,33 +781,98 @@ export class CameraAccessory extends Subscribed {
     this.sourceHotMode = hotMode;
     this.cameraLogger.debug(`Hot mode of the main stream turned ${hotMode ? 'on' : 'off'}`);
     this.recordingDelegate?.refreshPrebuffer();
-
-    this.restartTierStreams();
   }
 
-  private restartTierStreams(): void {
-    if (this.published && this.path === 'secure-video') {
-      this.republishAccessory();
+  private applyToController(): void {
+    if (this.path === 'secure-video') {
+      this.scheduleRebuild('Updating the camera in HomeKit', true);
     }
+  }
+
+  private followControllerOptions(reason: string): void {
+    if (!this.published || this.path !== 'secure-video' || this.modernBuild().signature === this.controllerSignature) {
+      return;
+    }
+
+    // replacing the controller ends every view and recording
+    if (this.liveViews.size || this.recordings.size) {
+      if (!this.pendingRebuild) this.cameraLogger.debug(`${reason}, HomeKit is told once no view or recording is open`);
+      this.pendingRebuild = reason;
+      return;
+    }
+    this.scheduleRebuild(`${reason}, updating the camera in HomeKit`, false);
+  }
+
+  private rebuildWhenIdle(): void {
+    if (this.pendingRebuild && !this.liveViews.size && !this.recordings.size) {
+      this.scheduleRebuild(`${this.pendingRebuild}, updating the camera in HomeKit`, false);
+    }
+  }
+
+  private scheduleRebuild(message: string, force: boolean): void {
+    // HAP-NodeJS refuses a replacement from inside one of its own calls
+    setImmediate(() => {
+      this.rebuildController(message, force).catch((error) => this.cameraLogger.error('Could not update the camera in HomeKit', error));
+    });
+  }
+
+  private async rebuildController(message: string, force: boolean): Promise<void> {
+    await this.republishing;
+    await this.publishing;
+    const { accessory, controller, cameraServices } = this;
+    if (!this.published || this.path !== 'secure-video' || !accessory || !controller || !cameraServices) {
+      return;
+    }
+
+    const build = this.modernBuild();
+    if (!force && build.signature === this.controllerSignature) {
+      return;
+    }
+
+    this.pendingRebuild = undefined;
+    const replacement = this.createModernController(cameraServices.motionService, build);
+    if (!this.cameraDevice.connected) {
+      replacement.updateSourceState('away');
+    }
+    this.cameraLogger.log(message);
+    accessory.replaceController(controller, replacement);
+    controller.removeAllListeners();
+    this.controller = replacement;
+    this.controllerSignature = build.signature;
+    this.liveViews.clear();
+    this.recordings.clear();
+    this.showCameraOff();
   }
 
   private hotMode(): boolean {
     return this.cameraDevice.streamSource.hotMode !== false;
   }
 
-  private async followSourceCodec(): Promise<void> {
+  private async followSourceCodec(): Promise<boolean> {
     const codec = this.cameraDevice.streamSource.videoCodec;
     if (!this.published || this.publishing || !codec) {
-      return;
+      return false;
     }
 
+    // a camera whose path is pinned only now can land on the other path, HomeKit takes that at a start
+    const path = await this.settlePath(codec);
+    if (path !== this.path && !this.fellBack) {
+      this.cameraLogger.log(`Main stream codec is ${codec}, republishing on the ${PATH_LABELS[path]}`);
+      await this.republishAccessory();
+      return true;
+    }
     if (homeKitCodecOf(codec) === this.sourceCodec) {
-      await this.settlePath(codec);
-      return;
+      return false;
     }
 
-    this.cameraLogger.log(`Main stream codec changed to ${codec}, republishing`);
-    await this.republishAccessory();
+    this.sourceCodec = homeKitCodecOf(codec);
+    if (this.path === 'classic') {
+      this.cameraLogger.log(`Main stream codec changed to ${codec}${this.sourceCodec === 'hevc' ? ', HomeKit gets it transcoded to H.264' : ''}`);
+      this.recordingDelegate?.refreshPrebuffer();
+    } else {
+      this.scheduleRebuild(`Main stream codec changed to ${codec}${this.sourceCodec === 'h264' ? ', HomeKit gets it transcoded to HEVC' : ''}`, true);
+    }
+    return true;
   }
 
   private async settlePath(codec?: VideoCodec): Promise<HomeKitPath> {
@@ -752,7 +881,7 @@ export class CameraAccessory extends Subscribed {
       return path;
     }
 
-    // a camera stays on the path it ran on before, switching would need pairing again
+    // a camera stays on the path it ran on before, also when its main stream changes codec
     const settled = forceLegacyPath || homeKitCodecOf(codec) === 'h264' ? 'classic' : 'secure-video';
     if (forceLegacyPath || codec) {
       await this.cameraStorage.setValue('path', settled);
@@ -791,34 +920,41 @@ export class CameraAccessory extends Subscribed {
         const probe = await Promise.race([source.probeStream({ video: true, audio: false }), timeout]);
         codec = probe?.video[0]?.codec;
       } catch (error) {
-        this.cameraLogger.warn('[Secure Video] Stream probe failed', error);
+        this.cameraLogger.warn('Main stream probe failed', error);
       }
     }
-    this.cameraLogger.log(`[Secure Video] Source video codec ${codec ?? 'unknown, assuming HEVC'}`);
+    if (codec) {
+      this.cameraLogger.debug(`Main stream codec ${codec}`);
+    } else {
+      this.cameraLogger.log('Main stream codec unknown, assuming HEVC');
+    }
     if (codec && codec !== 'H264' && codec !== 'H265') {
       this.cameraLogger.log(`${codec} is neither H.264 nor H.265, HomeKit gets the stream transcoded to H.264`);
     }
     return codec;
   }
 
-  private createModernController(motionService: Service): CameraController {
+  private modernBuild(): ModernBuild {
     const plans = this.tierPlans();
-    const main = this.tierSize(plans[0]);
     const tiers: CameraVideoTier[] = plans.map((plan, index) => {
       const size = this.tierSize(plan);
       const bitrate = plan.quality === CameraVideoQuality.LOW ? LOW_TIER_KBPS : TIER_BITRATES.find(([pixels]) => size.width * size.height >= pixels)![1];
       return { id: plan.tierId, width: size.width, height: size.height, frameRate: TIER_FRAME_RATE, bitrate, quality: plan.quality, use: index === 0 ? 'both' : 'view' };
     });
-
     const streamSource = this.cameraDevice.streamSource;
     const talkback = !streamSource.backchannelDisabled && (!streamSource.videoCodec || !!streamSource.backchannelAudioCodec);
+    const prebuffer = this.hotMode();
+    const signature = JSON.stringify({ sources: plans.map((plan) => plan.source._id), tiers, talkback, prebuffer });
+    return { plans, tiers, talkback, prebuffer, signature };
+  }
 
+  private createModernController(motionService: Service, { plans, tiers, talkback, prebuffer }: ModernBuild): CameraController {
     const controller = new CameraController({
       cameraCapabilities: {
         videoSensors: [
           {
             uuid: uuid.generate(`${this.cameraDevice.id}-sensor`),
-            dimensions: { width: main.width, height: main.height },
+            dimensions: { width: tiers[0].width, height: tiers[0].height },
             intent: CameraSensorIntent.MAIN,
             tiers,
             audio: { bitrate: TIER_AUDIO_KBPS },
@@ -826,7 +962,8 @@ export class CameraAccessory extends Subscribed {
         ],
         streaming: { delegate: new TierStreams(this, this.cameraDevice, plans, tiers, talkback) },
         snapshot: () => captureSnapshot(this.cameraDevice, this.eventActive),
-        recording: { prebuffer: this.hotMode() },
+        // a hub can turn Manually Disabled off in Home, camera.ui still decides
+        recording: { prebuffer, shouldRecord: () => !this.cameraOff },
       },
       sensors: { motion: motionService },
     });
@@ -837,7 +974,15 @@ export class CameraAccessory extends Subscribed {
         controller.forceStopStreamingSession(sessionIdentifier);
       }
     });
-    controller.on('live-view-ended', ({ sessionIdentifier }) => this.liveViews.delete(sessionIdentifier));
+    controller.on('live-view-ended', ({ sessionIdentifier }) => {
+      this.liveViews.delete(sessionIdentifier);
+      this.rebuildWhenIdle();
+    });
+    controller.on('recording-started', ({ sensorUUID, streamId }) => this.recordings.add(`${sensorUUID}/${streamId}`));
+    controller.on('recording-ended', ({ sensorUUID, streamId }) => {
+      this.recordings.delete(`${sensorUUID}/${streamId}`);
+      this.rebuildWhenIdle();
+    });
     controller.on('operating-mode-change', ({ field, value, reason }) => this.cameraLogger.debug(`[HKSV] ${field} ${value} (${reason})`));
     this.logModernViews(controller, plans, tiers);
 

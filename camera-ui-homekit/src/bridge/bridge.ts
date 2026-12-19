@@ -5,7 +5,7 @@ import { advertiserOf } from '../constants.js';
 import { Accessory, AccessoryEventTypes, AccessoryInfo, Bridge, Categories, Characteristic, IdentifierCache, Service, uuid } from '../hap.js';
 import * as mac from '../utils/mac.js';
 import { ServiceNameStore } from '../utils/serviceNames.js';
-import { filterBindAddresses, followInstance, isBatteryInfo, waitForPublish } from '../utils/utils.js';
+import { filterBindAddresses, followInstance, isBatteryInfo, showSetupCodeWhileUnpaired, waitForPublish } from '../utils/utils.js';
 import { BridgedAccessory } from './bridgedAccessory.js';
 import { isBridgeable } from './sensorAccessory.js';
 
@@ -393,8 +393,8 @@ export class SensorBridge {
       this.bridge!.on(AccessoryEventTypes.LISTENING, (port: number) => {
         this.bridgePort = port;
         this.logger.debug(`Bridge is running on port ${port}`);
-        this.logger.log(`Please add the bridge manually in Home app. Setup Code: ${bridgePin}`);
       });
+      showSetupCodeWhileUnpaired(this.bridge!, this.logger, 'the bridge', bridgePin!);
 
       const configured = await this.api.coreManager.getServerAddresses();
       const addresses = filterBindAddresses(configured, this.logger);
