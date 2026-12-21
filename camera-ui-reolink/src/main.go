@@ -584,6 +584,9 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 		} else {
 			p.Logger.Log(fmt.Sprintf("%s: the recorder sends no Fluent stream for the second lens, the camera gets the Clear stream only", camera.Name))
 		}
+	} else if _, ok := caps.SubChannel(1); ok {
+		// a dual-lens camera sends its second lens in the extern slot, so the channel has no balanced stream
+		probe.streams = slices.DeleteFunc(probe.streams, func(stream string) bool { return stream == "extern" })
 	}
 
 	uid := device.UID
