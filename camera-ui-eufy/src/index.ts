@@ -6,7 +6,7 @@ import { accountKey, EufyAccount, isCameraRecord } from './account.js';
 import { cameraName, cameraNativeId, EufyCamera, parseCameraNativeId } from './camera.js';
 import { StationHistory } from './history.js';
 import { createStandaloneSensor, discoverStandaloneSensors } from './standalone.js';
-import { COUNTRIES, errorMessage, isBatteryPowered } from './utils.js';
+import { COUNTRIES, errorMessage } from './utils.js';
 
 import type {
   AdoptedSensor,
@@ -24,7 +24,7 @@ import type {
   Sensor,
   SensorDiscoveryProvider,
 } from '@camera.ui/sdk';
-import type { AnyDeviceEvent, ArmingMode, Device, EufyDevice, LoginResult } from '@mega-yfue/eufy-sdk';
+import type { AnyDeviceEvent, Device, EufyDevice, LoginResult } from '@mega-yfue/eufy-sdk';
 import type { NativeLoggingHandle } from '@seydx/rtsp';
 import type { AccountCredentials } from './account.js';
 import type { StandaloneSensor } from './standalone.js';
@@ -195,7 +195,7 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
         serialNumber: sn,
         firmwareVersion: info?.firmwareVersion,
         supportUrl: 'https://support.eufy.com/',
-        power: isBatteryPowered(device) ? 'battery' : 'mains',
+        power: this.account.client.powerTierOf(sn) === 'battery' ? 'battery' : 'mains',
       },
       sources: [
         {
@@ -417,7 +417,7 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
 
     let controller = this.cameras.get(nativeId);
     if (!controller) {
-      controller = new EufyCamera(cameraDevice, sn, view, (station, mode) => this.setGuardMode(station, mode));
+      controller = new EufyCamera(cameraDevice, sn, view);
       this.cameras.set(nativeId, controller);
     }
 
@@ -444,18 +444,8 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
     };
   }
 
-  private async setGuardMode(sn: string, mode: ArmingMode): Promise<void> {
-    const account = this.account;
-    if (!account) throw new Error('The Eufy account is not connected');
-    // eufy sets the guard mode of a whole home, a device in no home goes with the others outside one
-    const results = await account.client.setHouseMode(this.records.get(sn)?.houseId ?? 'shared.devices', mode);
-    const result = results.find((station) => station.sn === sn);
-    if (result?.mode === mode) return;
-    throw result?.error instanceof Error ? result.error : new Error(`${result?.name ?? sn} did not take the guard mode`);
-  }
-
   private createStandalone(record: AdoptedSensor): StandaloneSensor | undefined {
-    const standalone = createStandaloneSensor(record, this.logger, (station, mode) => this.setGuardMode(station, mode));
+    const standalone = createStandaloneSensor(record, this.logger);
     if (!standalone) {
       this.logger.warn(`Adopted sensor "${record.name}" has no Eufy identity, it stays disconnected`);
       return undefined;

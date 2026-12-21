@@ -9,7 +9,7 @@ import type { BackchannelFormat, Logger } from '@seydx/rtsp';
 export const TALKBACK_ADVERTISE: BackchannelFormat = { codec: 'pcm_alaw', payloadType: 8, clockRate: 8000, channels: 1 };
 
 const SAMPLE_RATE = 16000;
-const TALKBACK_TARGET = { codec: 'libfdk_aac', sampleRate: SAMPLE_RATE, channels: 1, format: 'adts', bitRate: 32000 } as const;
+const TALKBACK_TARGET = { codec: 'libfdk_aac', sampleRate: SAMPLE_RATE, format: 'adts', bitRate: 32000 } as const;
 const TALKBACK_PCM = { codec: 'pcm_s16le', sampleRate: SAMPLE_RATE, channels: 1, format: 's16le' } as const;
 const ELD_FRAME_SAMPLES = 512;
 const ELD_FRAME_BYTES = ELD_FRAME_SAMPLES * 2;
@@ -91,7 +91,7 @@ export class EufyTalkback {
 
     const transcoder = new BackchannelTranscoder({
       from: { ...TALKBACK_ADVERTISE },
-      to: eld ? { ...TALKBACK_PCM } : { ...TALKBACK_TARGET },
+      to: eld ? { ...TALKBACK_PCM } : { ...TALKBACK_TARGET, channels: handle.channels },
       output: (chunk) => (eld ? eld.push(chunk) : handle.write(chunk)),
       onError: (error) => this.logger.error?.('Talkback transcoding failed:', error),
       logger: this.logger,

@@ -20,7 +20,6 @@ import { batteryLevel } from './utils.js';
 
 import type { AdoptedSensor, DeviceInfo, DiscoveredSensor, LoggerService, SensorOptions } from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device, EufyDevice } from '@mega-yfue/eufy-sdk';
-import type { GuardModeWriter } from './sensors.js';
 
 const KINDS = {
   contact: { type: SensorType.Contact, label: 'Contact' },
@@ -125,12 +124,12 @@ export function discoverStandaloneSensors(record: EufyDevice, device: Device): D
   }));
 }
 
-export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerService, writeGuardMode: GuardModeWriter): StandaloneSensor | undefined {
+export function createStandaloneSensor(record: AdoptedSensor, logger: LoggerService): StandaloneSensor | undefined {
   const parsed = parseNativeId(record.nativeId);
   if (!parsed) return undefined;
 
   const options: SensorOptions = { nativeId: record.nativeId, address: parsed.sn, capabilities: record.capabilities, propertySpecs: record.propertySpecs };
-  const sensor = buildSensor(parsed.kind, record.name, options, logger, writeGuardMode);
+  const sensor = buildSensor(parsed.kind, record.name, options, logger);
   sensor.setSourceState('unavailable');
   return new StandaloneSensor(record.nativeId, parsed.sn, parsed.kind, sensor);
 }
@@ -157,14 +156,13 @@ function standaloneKinds(record: EufyDevice, device: Device): StandaloneKind[] {
   if (device.smoke?.()?.smokeDetected !== undefined) kinds.push('smoke');
   if (device.leak?.()?.lowTemperature !== undefined) kinds.push('cold');
   if (device.contact?.()?.tampered !== undefined) kinds.push('tamper');
-  // older robovacs run on the tuya cloud, the sdk reads them but sends them no command
   if (device.vacuumClean?.()?.startCleaning) kinds.push('vacuum');
   if (device.smartLight?.()?.on) kinds.push('light');
   if (kinds.length && batteryLevel(device) !== undefined) kinds.push('battery');
   return kinds;
 }
 
-function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions, logger: LoggerService, writeGuardMode: GuardModeWriter): StandaloneSensorInstance {
+function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions, logger: LoggerService): StandaloneSensorInstance {
   switch (kind) {
     case 'contact':
       return new EufyContactSensor(undefined, name, options);
@@ -173,7 +171,7 @@ function buildSensor(kind: StandaloneKind, name: string, options: SensorOptions,
     case 'lock':
       return new EufyLockControl(undefined, logger, name, options);
     case 'securitySystem':
-      return new EufySecuritySystem(undefined, logger, writeGuardMode, name, options);
+      return new EufySecuritySystem(undefined, logger, name, options);
     case 'siren':
       return new EufySirenControl(undefined, logger, name, options);
     case 'leak':

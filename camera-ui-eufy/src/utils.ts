@@ -277,8 +277,3 @@ export function lensOptions(device: Device, view: number): { view?: number } {
   // eufy refuses a lens on a camera with only one
   return isMultiLens(device) ? { view } : {};
 }
-
-export function isBatteryPowered(device: Device): boolean {
-  // mains cameras keep the battery capability for their working mode, only a real cell reports a level
-  return batteryLevel(device) !== undefined;
-}

@@ -16,12 +16,12 @@ import {
 } from './sensors.js';
 import { EufyLiveSource } from './stream.js';
 import { EufyTalkback, TALKBACK_ADVERTISE } from './talkback.js';
-import { errorMessage, isBatteryPowered, isMultiLens, lensOptions } from './utils.js';
+import { batteryLevel, errorMessage, isMultiLens, lensOptions } from './utils.js';
 
 import type { CameraDevice, DeviceStorage, LoggerService, Sensor, SnapshotInterface, StreamingInterface } from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device } from '@mega-yfue/eufy-sdk';
 import type { Logger } from '@seydx/rtsp';
-import type { BindableSensor, GuardModeWriter } from './sensors.js';
+import type { BindableSensor } from './sensors.js';
 import type { EufyCameraStorage, EufyContext, StreamMode } from './types.js';
 
 const RTSP_URL_ATTEMPTS = 2;
@@ -81,7 +81,6 @@ export class EufyCamera {
     public readonly cameraDevice: CameraDevice,
     public readonly sn: string,
     public readonly view: number,
-    private readonly writeGuardMode: GuardModeWriter,
   ) {
     this.logger = cameraDevice.logger;
   }
@@ -97,7 +96,7 @@ export class EufyCamera {
           await this.cameraDevice.implement(new CameraDeviceImplementations(this));
           this.implemented = true;
         }
-        await this.addSensors(device);
+        await this.addSensors(device, context);
         for (const sensor of this.bindables) {
           sensor.device = device;
           sensor.sync();
@@ -118,7 +117,7 @@ export class EufyCamera {
 
   public refreshSensors(): Promise<void> {
     return this.serialize(async () => {
-      if (this.device) await this.addSensors(this.device);
+      if (this.device && this.context) await this.addSensors(this.device, this.context);
     });
   }
 
@@ -148,7 +147,7 @@ export class EufyCamera {
     }
 
     // a fresh still wakes a battery camera, only an explicit request may pay for that
-    if (!camera.snapshotLive || (!forceNew && isBatteryPowered(device))) return undefined;
+    if (!camera.snapshotLive || (!forceNew && this.context?.client.powerTierOf(device.sn) === 'battery')) return undefined;
 
     try {
       const shot = await camera.snapshotLive(lensOptions(device, this.view));
@@ -255,13 +254,14 @@ export class EufyCamera {
     return this.view === 0 && device.rtsp?.()?.publish !== undefined;
   }
 
-  private async addSensors(device: Device): Promise<void> {
+  private async addSensors(device: Device, context: EufyContext): Promise<void> {
     const camera = device.camera?.();
+    const batteryPowered = context.client.powerTierOf(device.sn) === 'battery';
     const dualLens = isMultiLens(device);
 
     // pan and tilt move the second lens of a dual-lens camera, which is a camera of its own
     if (this.view > 0) {
-      if (!this.ptzControl && device.ptz?.()) this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger));
+      if (!this.ptzControl && device.ptz?.()) this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger, batteryPowered));
       return;
     }
 
@@ -272,7 +272,7 @@ export class EufyCamera {
       this.audioSensor = await this.add(new EufyAudioSensor('Eufy Audio'));
     }
 
-    if (!this.batteryInfo && isBatteryPowered(device)) {
+    if (!this.batteryInfo && batteryLevel(device) !== undefined) {
       this.batteryInfo = await this.addBindable(new EufyBatteryInfo(device));
     }
 
@@ -289,7 +289,7 @@ export class EufyCamera {
     }
 
     if (!this.ptzControl && device.ptz?.() && !dualLens) {
-      this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger));
+      this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger, batteryPowered));
     }
 
     // the sdk leaves out on and off where it does not know the power wire
@@ -299,7 +299,7 @@ export class EufyCamera {
 
     // a HomeBase owns the guard mode of its cameras, that one is adopted as a standalone sensor
     if (!this.securitySystem && device.arming?.() && device.stationSn === device.sn) {
-      this.securitySystem = await this.addBindable(new EufySecuritySystem(device, this.logger, this.writeGuardMode));
+      this.securitySystem = await this.addBindable(new EufySecuritySystem(device, this.logger));
     }
 
     // a SmartDrop lid can only be opened and reports no state
@@ -334,7 +334,7 @@ export class EufyCamera {
     const talkback = new EufyTalkback(device, logger);
     const relay = new Relay({
       source: new EufyLiveSource(device, this.view, context.maxLiveStreamDuration * 1000, logger),
-      idleTimeout: isBatteryPowered(device) ? 10_000 : 30_000,
+      idleTimeout: context.client.powerTierOf(device.sn) === 'battery' ? 10_000 : 30_000,
       stallTimeout: 8_000,
       logger,
     });

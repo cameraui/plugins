@@ -15,7 +15,6 @@ import {
   PTZCapability,
   PTZControl,
   SecuritySystem,
-  SecuritySystemProperty,
   SecuritySystemState,
   SirenControl,
   SmokeSensor,
@@ -27,9 +26,9 @@ import {
   VacuumControl,
   VacuumProperty,
 } from '@camera.ui/sdk';
-import { ArmingMode, PtzDirection, SuctionLevel, suctionLevelName } from '@mega-yfue/eufy-sdk';
+import { PtzDirection, SuctionLevel, suctionLevelName } from '@mega-yfue/eufy-sdk';
 
-import { batteryLevel, errorMessage, isBatteryPowered } from './utils.js';
+import { batteryLevel, errorMessage } from './utils.js';
 
 import type {
   LoggerService,
@@ -64,13 +63,12 @@ const ARMING_STATES: Record<number, SecuritySystemState> = {
   63: SecuritySystemState.Disarmed,
 };
 
-const ARMING_MODES: Partial<Record<SecuritySystemState, ArmingMode>> = {
-  [SecuritySystemState.AwayArm]: ArmingMode.away,
-  [SecuritySystemState.StayArm]: ArmingMode.home,
-  [SecuritySystemState.Disarmed]: ArmingMode.disarmed,
+const ARMING_MODES: Partial<Record<SecuritySystemState, number>> = {
+  [SecuritySystemState.AwayArm]: 0,
+  [SecuritySystemState.StayArm]: 1,
+  [SecuritySystemState.NightArm]: 3,
+  [SecuritySystemState.Disarmed]: 63,
 };
-
-const WRITABLE_ARMING_STATES = Object.keys(ARMING_MODES).map(Number);
 
 const VACUUM_ACTIVITIES: Record<string, VacuumActivity> = {
   idle: VacuumActivity.Idle,
@@ -80,8 +78,6 @@ const VACUUM_ACTIVITIES: Record<string, VacuumActivity> = {
   returning: VacuumActivity.Returning,
   paused: VacuumActivity.Paused,
 };
-
-export type GuardModeWriter = (sn: string, mode: ArmingMode) => Promise<void>;
 
 export interface BindableSensor {
   device: Device | undefined;
@@ -338,13 +334,10 @@ export class EufySecuritySystem extends SecuritySystem implements BindableSensor
   constructor(
     public device: Device | undefined,
     private readonly logger: LoggerService,
-    private readonly writeMode: GuardModeWriter,
     name = 'Eufy Guard Mode',
     options?: SensorOptions,
   ) {
     super(name, options);
-    // the custom modes can still be read, eufy only sets home, away and disarmed
-    this.setPropertySpec(SecuritySystemProperty.TargetState, { values: WRITABLE_ARMING_STATES });
   }
 
   public sync(): void {
@@ -373,11 +366,9 @@ export class EufySecuritySystem extends SecuritySystem implements BindableSensor
 
   public override async setTargetState(value: SecuritySystemState): Promise<void> {
     const mode = ARMING_MODES[value];
-    if (!mode) return;
+    if (mode === undefined) return;
     await runCommand(this.logger, 'set the guard mode', async () => {
-      const device = required(this.device, this.displayName);
-      required(device.arming?.(), this.displayName);
-      await this.writeMode(device.sn, mode);
+      await required(this.device?.arming?.()?.setMode?.(mode), this.displayName);
       this.clearAlarmTimer();
       await super.setTargetState(value);
     });
@@ -651,6 +642,7 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
   constructor(
     public device: Device | undefined,
     private readonly logger: LoggerService,
+    private readonly batteryPowered: boolean,
   ) {
     super('Eufy PTZ');
     this.capabilities = [PTZCapability.Pan, PTZCapability.Tilt, PTZCapability.RelativeMove, PTZCapability.VelocityControl];
@@ -658,7 +650,7 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
 
   public sync(): void {
     // the preset query opens P2P, a battery camera would wake on every start
-    if (this.presetsRequested || !this.device || isBatteryPowered(this.device)) return;
+    if (this.presetsRequested || !this.device || this.batteryPowered) return;
     this.presetsRequested = true;
     this.loadPresets();
   }
