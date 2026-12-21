@@ -23,8 +23,8 @@
     "@camera.ui/rust-detector": "~0.0.13"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.9",
-    "@camera.ui/sdk": "^1.5.6",
+    "@camera.ui/cli": "^0.2.10",
+    "@camera.ui/sdk": "^1.5.7",
     "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "^26.6.12",
     "@typescript-eslint/parser": "^8.75.0",
@@ -32,7 +32,7 @@
     "cross-env": "^10.1.0",
     "eslint": "9.39.2",
     "globals": "^17.15.0",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "rimraf": "^6.1.5",
     "set-interval-async": "^3.0.6",
     "sharp": "^0.35.6",
