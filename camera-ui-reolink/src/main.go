@@ -577,7 +577,7 @@ func (p *ReolinkPlugin) OnAdoptCamera(camera sdk.DiscoveredCamera, settings map[
 			return nil, fmt.Errorf("%s no longer reports a second lens", camera.Name)
 		}
 		// siren, light and speaker belong to the channel's own camera
-		caps = baichuan.ChannelCapabilities{Battery: caps.Battery, PTZ: lensCaps.PTZ, Pan: lensCaps.Pan, Tilt: lensCaps.Tilt, Zoom: lensCaps.Zoom}
+		caps = baichuan.ChannelCapabilities{Battery: caps.Battery, PTZ: lensCaps.PTZ, Pan: lensCaps.Pan, Tilt: lensCaps.Tilt, Zoom: lensCaps.Zoom, Motion: lensCaps.Motion, AITypes: lensCaps.AITypes}
 		probe.streams = []string{"main"}
 		if probe.lensFluent {
 			probe.streams = append(probe.streams, "sub")
