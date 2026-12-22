@@ -1,4 +1,4 @@
-openvino==2024.6.0
+openvino==2026.5.1
 camera-ui-sdk==1.5.7
 camera-ui-ml==1.2.23
 numpy==2.1.3
