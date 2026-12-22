@@ -5,7 +5,7 @@
   "description": "camera.ui plugins monorepo",
   "type": "module",
   "scripts": {
-    "audit": "npm audit fix --min-release-age=0 && tsx ./scripts/audit.ts",
+    "audit": "tsx ./scripts/audit.ts",
     "build": "tsx ./scripts/build.ts",
     "bundle": "cross-env MODE=development tsx ./scripts/bundle.ts",
     "catalog": "tsx ./scripts/catalog.ts",

@@ -9,4 +9,4 @@ function runsHere(dir: string): boolean {
 }
 
 // npm refuses to fix a plugin built for another platform, report only
-runInPlugins((dir) => [runsHere(dir) ? 'npm audit fix --min-release-age=0' : 'npm audit']);
+runInPlugins((dir) => [runsHere(dir) ? 'npm audit fix --min-release-age=0' : 'npm audit'], { withRoot: true });

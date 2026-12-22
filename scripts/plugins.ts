@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 interface RunOptions {
   env?: NodeJS.ProcessEnv;
   failOnError?: boolean;
+  withRoot?: boolean;
 }
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,8 +20,8 @@ export function discoverPlugins(): string[] {
     .sort();
 }
 
-export function runInPlugins(commands: string[] | ((dir: string) => string[]), { env, failOnError = true }: RunOptions = {}): void {
-  for (const plugin of discoverPlugins()) {
+export function runInPlugins(commands: string[] | ((dir: string) => string[]), { env, failOnError = true, withRoot = false }: RunOptions = {}): void {
+  for (const plugin of withRoot ? ['.', ...discoverPlugins()] : discoverPlugins()) {
     const dir = resolve(ROOT, plugin);
     try {
       for (const cmd of typeof commands === 'function' ? commands(dir) : commands) {
