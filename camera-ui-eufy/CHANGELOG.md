@@ -9,12 +9,14 @@
 - **The sound of some cameras no longer runs about a second ahead of the picture.**
 - **The Video Smart Lock S330 rings as a doorbell.** Its doorbell button did nothing in camera.ui before.
 - **The S1 camera (T8L60) shows as a camera.** It showed up as a light before.
+- **The Wi-Fi Doorbell Chime 2 (T8026) no longer shows up as a camera.**
 - **The light switches on more cameras.** This includes the Floodlight Cam E30 (T8426), T8422 and T8424, the SoloCam S340 (T8170) and E42 (T8173), the eufyCam C35 (T8110) and a T8420 without a HomeBase. camera.ui showed no light control for them, or the light did not react.
 - **Turning a camera on or off no longer fails with an error.** The camera switched anyway, and other commands to the same station waited half a minute behind it.
 - **eufyCam S3 Pro and S4 behind a HomeBase show their battery.** camera.ui treated them as wired cameras before.
 - **Wired cameras such as the Indoor Cam T8400 and the eufyCam E330 Professional no longer show a battery.** camera.ui treated them as battery cameras before.
 - **A Video Doorbell E340 on a doorbell wire counts as a wired camera.** Its live view no longer stops after the Max Live Stream Duration, and camera.ui takes fresh snapshots from it.
 - **Locks such as the Smart Lock C220 show a lock or unlock from the Eufy app or at the door right away.** The new state showed only after a restart before, and an automatic relock not at all. Lock commands a C220 ignored at times now get through.
+- **Locks that connect through a HomeBase or a bridge show whether they are locked.** camera.ui showed no state for some of them before.
 - **Robot vacuums of the older Tuya line, such as the X8 Pro and the G series, can be adopted.** camera.ui starts, pauses and docks them and shows when they are paused or have a fault.
 - **An Omni S2 Pro or Omni E35 shows its state right after camera.ui starts.** It showed nothing until the robot reported again.
 - **An entry sensor no longer shows a low battery the Eufy app does not show.**

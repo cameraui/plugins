@@ -1,39 +1,21 @@
-const ORIGIN_MARGIN_S = 1;
-const DEFAULT_CLOCK_RATE = 1000;
+const ORIGIN_MARGIN_MS = 1000;
 const AUDIO_RESYNC_S = 0.25;
 const RESAMPLED_RESYNC_S = 1;
 const MAX_PENDING_STAMPS = 300;
 const MIN_STEP_S = 0.001;
-const WRAP = 0x1_0000_0000;
 
 export type TimelineMode = 'frames' | 'samples' | 'resampled';
 
 export class StationClock {
   private origin?: number;
-  private rate = DEFAULT_CLOCK_RATE;
-  private base = 0;
-  private lastRaw?: number;
 
-  public get started(): boolean {
-    return this.origin !== undefined;
+  public start(ms: number): void {
+    this.origin ??= ms - ORIGIN_MARGIN_MS;
   }
 
-  public start(raw: number, rate = DEFAULT_CLOCK_RATE): void {
-    if (this.origin !== undefined) return;
-    this.rate = rate;
-    this.origin = this.unwrap(raw) - ORIGIN_MARGIN_S * rate;
-  }
-
-  public seconds(raw: number): number | undefined {
+  public seconds(ms: number): number | undefined {
     if (this.origin === undefined) return undefined;
-    return (this.unwrap(raw) - this.origin) / this.rate;
-  }
-
-  private unwrap(raw: number): number {
-    if (this.lastRaw !== undefined && raw - this.lastRaw > WRAP / 2) return raw + this.base - WRAP;
-    if (this.lastRaw !== undefined && this.lastRaw - raw > WRAP / 2) this.base += WRAP;
-    this.lastRaw = raw;
-    return raw + this.base;
+    return (ms - this.origin) / 1000;
   }
 }
 
