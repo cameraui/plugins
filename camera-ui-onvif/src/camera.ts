@@ -11,7 +11,7 @@ import {
 } from '@seydx/onvif';
 import { OnvifAudioSensor, OnvifFaceSensor, OnvifMotionSensor, OnvifObjectSensor, OnvifPTZSensor } from './sensors/index.js';
 
-import type { CameraDevice, DeviceStorage, LoggerService } from '@camera.ui/sdk';
+import type { CameraDevice, DeviceStorage, FormSubmitResponse, LoggerService } from '@camera.ui/sdk';
 import type { EventCategory, EventProperties, MotionEventData, NotificationMessage } from '@seydx/onvif';
 
 export interface OnvifStorageValues {
@@ -21,6 +21,7 @@ export interface OnvifStorageValues {
 }
 
 const RETRY_INTERVAL_MS = 10_000;
+const CONNECT_FEEDBACK_MS = 15_000;
 const DEVICE_SERVICE_PATH = '/onvif/device_service';
 
 interface OnvifCapabilities {
@@ -77,7 +78,7 @@ export class OnvifCamera {
   private capabilities?: OnvifCapabilities;
   private lastEventErrorMessage?: string;
 
-  private reconnectInFlight?: Promise<void>;
+  private reconnectInFlight?: Promise<Error | undefined>;
   private suppressReconnect = false;
   private retryTimer?: NodeJS.Timeout;
   private retrying = false;
@@ -113,14 +114,14 @@ export class OnvifCamera {
     await this.connect(values.url, values.username, values.password);
   }
 
-  private async connect(url: string, username: string, password: string): Promise<void> {
+  private async connect(url: string, username: string, password: string): Promise<Error | undefined> {
     this.clearRetry();
 
     let device: Onvif;
     try {
       device = await this.connectToDevice(url, username, password);
     } catch (error) {
-      if (this.destroyed) return;
+      if (this.destroyed) return undefined;
       if (this.retrying) {
         this.camera.logger.debug('ONVIF device still unreachable:', error instanceof Error ? error.message : error);
       } else {
@@ -128,10 +129,10 @@ export class OnvifCamera {
       }
       this.retrying = true;
       this.scheduleRetry();
-      return;
+      return error instanceof Error ? error : new Error(String(error));
     }
 
-    if (this.destroyed) return;
+    if (this.destroyed) return undefined;
 
     this.retrying = false;
     this.device = device;
@@ -159,6 +160,8 @@ export class OnvifCamera {
     } catch (error) {
       this.camera.logger.error('Failed to set up ONVIF device:', error);
     }
+
+    return undefined;
   }
 
   private scheduleRetry(): void {
@@ -194,29 +197,58 @@ export class OnvifCamera {
     if (!this.reconnectInFlight) {
       this.camera.logger.log('Reconnecting to ONVIF device...');
     }
-    return this.connectOnce();
+    await this.connectOnce();
   }
 
-  private connectOnce(): Promise<void> {
+  private connectOnce(): Promise<Error | undefined> {
     this.reconnectInFlight ??= this.doReconnect().finally(() => {
       this.reconnectInFlight = undefined;
     });
     return this.reconnectInFlight;
   }
 
-  private async doReconnect(): Promise<void> {
+  private async doReconnect(): Promise<Error | undefined> {
     const values = this.storage.values;
 
     if (!values?.username || !values?.password || !values?.url) {
       this.camera.logger.warn('Cannot reconnect: missing credentials');
-      return;
+      return new Error('Username, password and URL are needed');
     }
 
-    if (this.device) {
-      this.device.events.stopEventLoop();
+    this.stopEventLoop();
+
+    return this.connect(values.url, values.username, values.password);
+  }
+
+  private async saveAndReconnect({ username, password, url }: OnvifStorageValues): Promise<FormSubmitResponse> {
+    this.suppressReconnect = true;
+    try {
+      await this.storage.setConfig({ username, password, url });
+    } finally {
+      this.suppressReconnect = false;
     }
 
-    await this.connect(values.url, values.username, values.password);
+    this.camera.logger.log('Reconnecting to ONVIF device...');
+
+    let timer: NodeJS.Timeout | undefined;
+    const waiting = new Promise<FormSubmitResponse>((resolve) => {
+      timer = setTimeout(() => resolve({ toast: { type: 'info', message: 'Saved. No answer from the camera yet, still trying.' } }), CONNECT_FEEDBACK_MS);
+    });
+
+    try {
+      return await Promise.race([this.connectWithNewValues(), waiting]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async connectWithNewValues(): Promise<FormSubmitResponse> {
+    await this.reconnectInFlight;
+
+    const error = await this.connectOnce();
+    return {
+      toast: error ? { type: 'error', message: `Saved, but not connected: ${error.message}` } : { type: 'success', message: 'Saved and connected' },
+    };
   }
 
   destroy(): void {
@@ -458,14 +490,11 @@ export class OnvifCamera {
         },
       },
       {
-        type: 'button',
-        title: 'Reconnect',
+        type: 'submit',
+        title: 'Save and reconnect',
         key: 'reconnect',
-        color: 'success',
-        description: 'Reconnect to the camera.',
-        onSet: async () => {
-          await this.reconnect();
-        },
+        description: 'Saves the values above and connects to the camera again.',
+        onClick: async (values: OnvifStorageValues) => this.saveAndReconnect(values),
       },
     ]);
   }

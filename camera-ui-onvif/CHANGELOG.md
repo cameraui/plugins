@@ -1,3 +1,8 @@
+## [1.2.14]
+
+- **Reconnect saves first.** The button is now "Save and reconnect". Before, it connected with the old values and emptied the form. It also tells you whether the camera answered
+- Motion and detection events keep coming after the camera is reconnected or its login is changed
+
 ## [1.2.13]
 
 - The debug log no longer lists every event the camera sends
