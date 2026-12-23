@@ -82,9 +82,15 @@ class OpenVinoModelManager(BaseModelManager):
         failure: Exception | None = None
         precisions = (None, "f32") if "GPU" in device else (None,)
 
+        if "GPU" in device:
+            # the kernel compiler of Intel's Linux driver can segfault when it runs on several threads
+            config = {**config, "COMPILATION_NUM_THREADS": "1"}
         # a second GPU stream serves ~50% more cameras at no latency cost, on CPU or AUTO streams cost latency
         if device.startswith("GPU"):
             config = {**config, "NUM_STREAMS": "2"}
+        if device.startswith("AUTO"):
+            # otherwise the CPU runs every camera until the first compile is done, and its copy stays in memory
+            config = {**config, "ENABLE_STARTUP_FALLBACK": "NO"}
 
         for precision in precisions:
             attempt = config if precision is None else {**config, "INFERENCE_PRECISION_HINT": precision}
