@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 
@@ -67,8 +68,12 @@ class BaseModelManager(ABC):
 
     def compile_cache_dir(self, runtime_tag: str) -> str:
         # runtime_tag must carry the runtime version, compiled artifacts rarely survive an upgrade
-        path = os.path.join(self.model_path, ".compile-cache", runtime_tag)
+        root = os.path.join(self.model_path, ".compile-cache")
+        path = os.path.join(root, runtime_tag)
         os.makedirs(path, exist_ok=True)
+        for entry in os.scandir(root):
+            if entry.name != runtime_tag:
+                shutil.rmtree(entry.path, ignore_errors=True)
         return path
 
     def clip_processor_files(self) -> Mapping[str, tuple[str, str]]:
