@@ -548,8 +548,7 @@ func (c *reolinkCamera) sleepsBetweenEvents() bool {
 }
 
 func (c *reolinkCamera) refreshCapabilities() {
-	// speaker, tamper and chimes belong to the channel's own camera
-	if c.settings.Lens > 0 {
+	if c.settings.Lens > 0 && c.ptz == nil {
 		return
 	}
 	cam, err := c.cam()
@@ -561,6 +560,13 @@ func (c *reolinkCamera) refreshCapabilities() {
 	caps, err := cam.Capabilities(ctx)
 	if err != nil {
 		c.logger.Warn("Failed to read the camera's capabilities:", err)
+		return
+	}
+	if c.ptz != nil {
+		c.ptz.singleAxis.Store(!caps.Diagonal)
+	}
+	// speaker, tamper and chimes belong to the channel's own camera
+	if c.settings.Lens > 0 {
 		return
 	}
 	c.refreshTalk(caps.Talk)

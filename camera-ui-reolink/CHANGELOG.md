@@ -1,3 +1,7 @@
+## [1.4.4]
+
+- **Pan-tilt cameras that can't move diagonally follow again.** Some models, such as the E1 Outdoor PoE, stood still when autotracking or the joystick asked for a diagonal move. They now move along the direction that matters more, one axis at a time.
+
 ## [1.4.3]
 
 **Needs camera.ui 2.6.7.**

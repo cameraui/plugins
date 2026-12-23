@@ -85,6 +85,7 @@ type reolinkPTZ struct {
 	*sdk.PTZControl
 	cam         *reolinkCamera
 	unsupported atomic.Bool
+	singleAxis  atomic.Bool
 	baseCaps    []string
 
 	presetMu  sync.Mutex
@@ -229,6 +230,9 @@ func (s *reolinkPTZ) SetVelocity(value sdk.PTZDirection) error {
 		return errPTZUnsupported
 	}
 
+	if s.singleAxis.Load() {
+		value = dominantAxis(value)
+	}
 	command, speed := ptzCommand(value)
 	if s.repeatsMove(ptzMove{command: command, speed: speed}) {
 		return nil
@@ -265,6 +269,15 @@ func (s *reolinkPTZ) forgetMove() {
 	s.moveMu.Lock()
 	s.lastMove = ptzMove{}
 	s.moveMu.Unlock()
+}
+
+func dominantAxis(direction sdk.PTZDirection) sdk.PTZDirection {
+	if math.Abs(direction.PanSpeed) >= math.Abs(direction.TiltSpeed) {
+		direction.TiltSpeed = 0
+	} else {
+		direction.PanSpeed = 0
+	}
+	return direction
 }
 
 func ptzCommand(direction sdk.PTZDirection) (string, int) {
