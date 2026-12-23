@@ -1,6 +1,7 @@
 ## [1.3.7]
 
 - **Less memory and CPU load after an update.** With the Device on AUTO, the CPU no longer steps in while the models are prepared for the GPU or NPU. Detection starts once they are ready, which can take a few minutes the first time.
+- **No more crash while models are prepared for an Intel GPU.** On Linux, the plugin could crash at the first start after an install or update. Preparing the models takes a little longer now.
 - **Takes less disk space.** Prepared models from older versions are deleted at the start.
 
 ## [1.3.6]
