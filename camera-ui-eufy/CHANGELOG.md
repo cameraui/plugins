@@ -1,3 +1,8 @@
+## [2.2.4]
+
+- **Live view works again on the Pet Camera D605 (T7200), the 4G Starlight Cam (T8152, T8153) and the T7203, T8360 and T8440.** It failed since version 2.2.3.
+- **The Indoor Cam S350 (T8416) and the MiniBase Chime (T8023) show their model name.** camera.ui showed only the model code before.
+
 ## [2.2.3]
 
 **Needs camera.ui 2.6.7.**
