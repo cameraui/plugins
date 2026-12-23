@@ -1,3 +1,8 @@
+## [1.3.7]
+
+- **Coral now finds faces and license plates too.** Pick the new detectors in the camera's sensor settings. The plate text is read on the CPU. To recognize whose face it is, you still need another backend next to it. See [Object detection & AI backends](https://docs.cameraui.com/detection/ai-backends).
+- **Coral can cut out the object for a search.** Segmentation runs on the Coral as well.
+
 ## [1.3.6]
 
 **Needs camera.ui 2.6.7.**

@@ -8,6 +8,7 @@ import numpy as np
 NDArray = np.ndarray[Any, Any]
 
 REG_MAX = 16  # DFL bins per box side (64 regression channels = 4 * REG_MAX)
+MASK_COEFFICIENTS = 32
 
 
 def _softmax(x: NDArray, axis: int) -> NDArray:
@@ -47,23 +48,31 @@ def _dist2bbox(distance: NDArray, anchor_points: NDArray) -> NDArray:
     return np.concatenate((cxy, wh), axis=1)
 
 
-def decode_yolov9_sep(outputs: Sequence[NDArray], input_size: int) -> NDArray:
-    preds = [np.asarray(o, dtype=np.float32) for o in outputs]
-    reg_channels = 4 * REG_MAX
-    num_classes = next(o.shape[2] for o in preds if o.shape[2] != reg_channels)
+def decode_yolov9_sep(outputs: Sequence[NDArray], input_size: int) -> list[NDArray]:
+    # one tensor per stride and head, the channel count tells the heads apart
+    heads: dict[int, list[NDArray]] = {}
+    for output in sorted(outputs, key=lambda o: -o.size // o.shape[-1]):
+        heads.setdefault(output.shape[-1], []).append(output)
 
-    # regression tensors first, then class tensors (both anchors-descending) to match make_anchors
-    order = sorted(range(len(preds)), key=lambda i: (-preds[i].shape[2], -preds[i].shape[1]))
-    half = len(order) // 2
-    reg = np.concatenate([preds[i] for i in order[:half]], axis=1)
-    cls = np.concatenate([preds[i] for i in order[half:]], axis=1)
-    x = np.transpose(np.concatenate([reg, cls], axis=2), (0, 2, 1))
+    reg = heads.pop(4 * REG_MAX)
+    masks = heads.pop(MASK_COEFFICIENTS, [])
+    cls = next(iter(heads.values()))
 
-    anchor_counts = [preds[i].shape[1] for i in order[:half]]
+    anchor_counts = [o.size // o.shape[-1] for o in reg]
     strides = [int(round((input_size * input_size / count) ** 0.5)) for count in anchor_counts]
     dims = [(input_size // s, input_size // s) for s in strides]
     anchors, strd = _make_anchors(dims, strides, 0.5)
 
-    boxes = _dist2bbox(_dfl(x[:, :-num_classes, :]), anchors[None, ...]) * strd.transpose(1, 0)[None, ...]
-    scores = 1.0 / (1.0 + np.exp(-x[:, -num_classes:, :]))
-    return cast(NDArray, np.concatenate((boxes, scores), axis=1)[0])
+    boxes = _dist2bbox(_dfl(_flatten(reg)[None]), anchors[None, ...])[0] * strd.T
+    # tanh form of the sigmoid, exp overflows on large logits
+    scores = 0.5 * (1.0 + np.tanh(_flatten(cls) / 2.0))
+    if not masks:
+        return [np.concatenate((boxes, scores))]
+
+    protos, *coefficients = masks
+    candidates = np.concatenate((boxes, scores, _flatten(coefficients)))
+    return [candidates, protos[0].transpose(2, 0, 1)]
+
+
+def _flatten(outputs: Sequence[NDArray]) -> NDArray:
+    return cast(NDArray, np.concatenate([o.reshape(-1, o.shape[-1]) for o in outputs]).T)
