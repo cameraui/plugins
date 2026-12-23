@@ -1,3 +1,7 @@
+## [1.4.6]
+
+- **Takes less disk space.** Prepared models from older versions are deleted at the start.
+
 ## [1.4.5]
 
 **Needs camera.ui 2.6.7.**

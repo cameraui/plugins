@@ -1,3 +1,8 @@
+## [1.3.7]
+
+- **Less memory and CPU load after an update.** With the Device on AUTO, the CPU no longer steps in while the models are prepared for the GPU or NPU. Detection starts once they are ready, which can take a few minutes the first time.
+- **Takes less disk space.** Prepared models from older versions are deleted at the start.
+
 ## [1.3.6]
 
 **Needs camera.ui 2.6.7.**
