@@ -14,6 +14,7 @@ from camera_ui_ml import (
     PersonEmbedder,
     PlateOcr,
     Segmenter,
+    decode_image,
     detect_faces_in_image,
     detect_objects_in_image,
     detect_plates_in_image,
@@ -26,10 +27,14 @@ from camera_ui_ml import (
     segment_images,
     sensor_used,
 )
+from camera_ui_ml.detectors.clip import ClipEncoder
 from camera_ui_sdk import (
     API_EVENT,
     BasePlugin,
     CameraDevice,
+    ClipDetectionInterface,
+    ClipDetectionPluginResponse,
+    ClipTextEmbeddingResult,
     Detection,
     DetectionLabel,
     DeviceStorage,
@@ -58,6 +63,8 @@ from camera_ui_sdk import (
 
 from defaults import (
     AUTO_DEVICE,
+    CLIP_VISION_MODELS,
+    DEFAULT_CLIP_VISION,
     DEFAULT_FACE_DETECTOR,
     DEFAULT_FACE_EMBEDDER,
     DEFAULT_LPD_DETECTOR,
@@ -86,10 +93,14 @@ from defaults import (
     PERSON_EMBEDDER_MODEL,
     PERSON_EMBEDDER_WIDTH,
     SEGMENTATION_MODELS,
+    clip_family,
+    clip_score_band,
+    clip_text_for,
     global_hint,
     resolve_model,
 )
 from model_manager import NcnnModelManager
+from sensors.clip_sensor import NCNNClipSensor
 from sensors.face_embedder_sensor import NCNNFaceEmbedderSensor
 from sensors.face_sensor import NCNNFaceSensor
 from sensors.lpd_sensor import NCNNLPDSensor
@@ -107,6 +118,7 @@ class NCNNPlugin(
     PersonEmbeddingInterface,
     SegmentationInterface,
     LicensePlateDetectionInterface,
+    ClipDetectionInterface,
 ):
     def __init__(self, logger: LoggerService, api: PluginAPI, storage: DeviceStorage[Any]) -> None:
         super().__init__(logger, api, storage)
@@ -127,6 +139,7 @@ class NCNNPlugin(
         self.face_landmarkers: dict[str, LandmarkDetector] = {}
         self.plate_detectors: dict[str, BoxDetector] = {}
         self.ocr_models: dict[str, PlateOcr] = {}
+        self.clip_encoders: dict[str, ClipEncoder] = {}
         self.model_usage = ModelUsage(
             {
                 "object": self.object_detectors,
@@ -137,6 +150,7 @@ class NCNNPlugin(
                 "segmenter": self.segmenters,
                 "plate": self.plate_detectors,
                 "ocr": self.ocr_models,
+                "clip": self.clip_encoders,
             },
             self._wanted_models,
             logger,
@@ -191,6 +205,19 @@ class NCNNPlugin(
             ),
             {
                 "type": "string",
+                "key": "clip_vision_model",
+                "group": "Models",
+                "title": "CLIP Vision Model",
+                "description": "CLIP model for semantic-search embeddings, shared by every camera. Changing it requires reindexing the recordings.",
+                "enumDescriptions": {DEFAULT_OPTION: f"Uses {DEFAULT_CLIP_VISION}."},
+                "enum": [DEFAULT_OPTION, *CLIP_VISION_MODELS],
+                "store": True,
+                "defaultValue": DEFAULT_OPTION,
+                "required": True,
+                "onSet": self._on_clip_model_change,
+            },
+            {
+                "type": "string",
                 "key": "face_embedder_model",
                 "group": "Models",
                 "title": "Face Embedding Model",
@@ -208,7 +235,7 @@ class NCNNPlugin(
                 "group": "Hardware",
                 "title": "Use Vulkan (GPU)",
                 "description": (
-                    "Run inference on the GPU via Vulkan when available; falls back to CPU otherwise. "
+                    "Run inference on the GPU via Vulkan when available; falls back to CPU otherwise. CLIP always runs on the CPU. "
                     f"Vulkan GPU detected on this system: {'yes' if gpu_count() > 0 else 'no'}."
                 ),
                 "store": True,
@@ -431,6 +458,22 @@ class NCNNPlugin(
             await ocr.initialize(model_name)
         return ocr
 
+    async def get_clip_encoder(self, model_name: str, *, for_sensor: bool = False) -> ClipEncoder:
+        if not for_sensor:
+            self.model_usage.touch("clip", model_name)
+        encoder = self.clip_encoders.get(model_name)
+        if not encoder:
+            encoder = ClipEncoder(self.model_manager, self.logger, embedding_model=clip_family(model_name))
+            self.clip_encoders[model_name] = encoder
+            try:
+                await encoder.initialize(model_name, clip_text_for(model_name))
+            except Exception:
+                self.clip_encoders.pop(model_name, None)
+                raise
+        else:
+            await encoder.initialize(model_name, clip_text_for(model_name))
+        return encoder
+
     async def objectDetectionSettings(self) -> list[JsonSchema] | None:
         return [
             {
@@ -602,8 +645,141 @@ class NCNNPlugin(
 
         return {"detected": len(detections) > 0, "detections": detections}
 
+    async def clipSettings(self) -> list[JsonSchema] | None:
+        return [
+            {
+                "type": "string",
+                "key": "vision_model",
+                "title": "Vision Model",
+                "description": "CLIP vision model for testing.",
+                "enumDescriptions": global_hint(self.clip_model()),
+                "required": True,
+                "defaultValue": GLOBAL_OPTION,
+                "enum": [GLOBAL_OPTION, *CLIP_VISION_MODELS],
+                "store": False,
+            },
+        ]
+
+    async def testClipEmbedding(
+        self, image_data: bytes, metadata: ImageMetadata, config: dict[str, Any]
+    ) -> ClipDetectionPluginResponse | None:
+        model_name: str = resolve_model(config.get("vision_model"), self.clip_model())
+        encoder = await self.get_clip_encoder(model_name)
+        if not encoder.initialized:
+            return None
+
+        embedding = await encoder.embed_image(decode_image(image_data))
+        if not embedding:
+            return None
+
+        return {
+            "embeddings": [
+                {
+                    "label": "image",
+                    "box": {"x": 0, "y": 0, "width": 1, "height": 1},
+                    "embedding": embedding,
+                }
+            ],
+            "embeddingModel": encoder.embedding_model,
+            "scoreBand": clip_score_band(encoder.embedding_model),
+        }
+
+    async def detectClipEmbedding(
+        self, frame: VideoFrameData, config: dict[str, Any] | None = None
+    ) -> ClipDetectionPluginResponse | None:
+        model_name = resolve_model((config or {}).get("vision_model"), self.clip_model())
+        encoder = await self.get_clip_encoder(model_name)
+        if not encoder.initialized:
+            return None
+
+        embedding = await encoder.embed_frame(frame["width"], frame["height"], bytes(frame["data"]))
+        if not embedding:
+            return None
+
+        return {
+            "embeddings": [
+                {
+                    "label": "image",
+                    "box": {"x": 0, "y": 0, "width": 1, "height": 1},
+                    "embedding": embedding,
+                }
+            ],
+            "embeddingModel": encoder.embedding_model,
+            "scoreBand": clip_score_band(encoder.embedding_model),
+        }
+
+    async def getTextEmbedding(self, text: str) -> ClipTextEmbeddingResult:
+        encoder = await self.get_clip_encoder(self.clip_model())
+        if not encoder.initialized:
+            return {"embedding": [], "embeddingModel": "", "scoreBand": []}
+
+        embedding = await encoder.embed_text(text)
+        return {
+            "embedding": embedding,
+            "embeddingModel": encoder.embedding_model,
+            "scoreBand": clip_score_band(encoder.embedding_model),
+        }
+
+    async def embedImages(
+        self, images: list[bytes], config: dict[str, Any] | None = None
+    ) -> list[ClipDetectionPluginResponse | None]:
+        model_name = resolve_model((config or {}).get("vision_model"), self.clip_model())
+        encoder = await self.get_clip_encoder(model_name)
+        if not encoder.initialized:
+            return [None for _ in images]
+
+        results: list[ClipDetectionPluginResponse | None] = []
+        for image_data in images:
+            try:
+                embedding = await encoder.embed_image(decode_image(image_data))
+            except Exception:
+                embedding = []
+            if not embedding:
+                results.append(None)
+                continue
+            results.append(
+                {
+                    "embeddings": [
+                        {
+                            "label": "image",
+                            "box": {"x": 0, "y": 0, "width": 1, "height": 1},
+                            "embedding": embedding,
+                        }
+                    ],
+                    "embeddingModel": encoder.embedding_model,
+                    "scoreBand": clip_score_band(encoder.embedding_model),
+                }
+            )
+        return results
+
+    async def getTextEmbeddings(self, text: str) -> list[ClipTextEmbeddingResult]:
+        # the plugin serves exactly one configured space
+        names = [self.clip_model()]
+
+        results: list[ClipTextEmbeddingResult] = []
+        seen: set[str] = set()
+        for name in names:
+            encoder = await self.get_clip_encoder(name)
+            if not encoder.initialized or encoder.embedding_model in seen:
+                continue
+            embedding = await encoder.embed_text(text)
+            if not embedding:
+                continue
+            seen.add(encoder.embedding_model)
+            results.append(
+                {
+                    "embedding": embedding,
+                    "embeddingModel": encoder.embedding_model,
+                    "scoreBand": clip_score_band(encoder.embedding_model),
+                }
+            )
+        return results
+
     def face_embedder_space(self) -> str:
         return resolve_model(self.storage.values.get("face_embedder_model"), DEFAULT_FACE_EMBEDDER)
+
+    def clip_model(self) -> str:
+        return resolve_model(self.storage.values.get("clip_vision_model"), DEFAULT_CLIP_VISION)
 
     def object_model(self) -> str:
         return resolve_model(self.storage.values.get("object_model"), DEFAULT_OBJECT_MODEL)
@@ -700,6 +876,15 @@ class NCNNPlugin(
         results = await segment_images(segmenter, images)
         return [result for result in results]
 
+    async def _on_clip_model_change(self, new_model: str, _old_model: str) -> None:
+        if new_model == _old_model:
+            return
+        resolved = resolve_model(new_model, DEFAULT_CLIP_VISION)
+        await asyncio.gather(
+            *(sensors["clip"].reload() for sensors in self._sensors.values() if "clip" in sensors)
+        )
+        self.logger.log(f"CLIP vision model changed to {resolved}")
+
     def _global_model_setting(
         self,
         key: str,
@@ -757,6 +942,10 @@ class NCNNPlugin(
         sensors["segmenter"] = segmenter
         await camera.addSensor(segmenter)
 
+        clip = NCNNClipSensor(self, self.logger)
+        sensors["clip"] = clip
+        await camera.addSensor(clip)
+
     def _wanted_models(self) -> Iterator[ModelKey]:
         for sensors in self._sensors.values():
             for sensor in sensors.values():
@@ -778,6 +967,7 @@ class NCNNPlugin(
             )
             if detector.backend is not None
         ]
+        backends += [enc.vision.device for enc in self.clip_encoders.values() if enc.vision is not None]
         if not backends:
             return "No models loaded yet"
         return ", ".join(dict.fromkeys(backends))
@@ -828,6 +1018,7 @@ class NCNNPlugin(
             *(m.close() for m in self.face_landmarkers.values()),
             *(e.close() for e in self.person_embedders.values()),
             *(s.close() for s in self.segmenters.values()),
+            *(e.close() for e in self.clip_encoders.values()),
             *(o.close() for o in self.ocr_models.values()),
         )
         self.object_detectors.clear()
@@ -838,6 +1029,7 @@ class NCNNPlugin(
         self.segmenters.clear()
         self.plate_detectors.clear()
         self.ocr_models.clear()
+        self.clip_encoders.clear()
 
     async def _on_shutdown(self) -> None:
         self.model_usage.stop()

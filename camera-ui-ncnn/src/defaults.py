@@ -37,6 +37,12 @@ LPD_DETECTOR_MODELS: dict[str, int] = {
 }
 
 
+CLIP_VISION_MODELS: dict[str, int] = {
+    "clip-vit-base-patch32-vision": 224,
+    "clip-vit-base-patch32-datacomp-vision": 224,
+}
+
+
 @dataclass(frozen=True)
 class FaceEmbedderSpec:
     model: str
@@ -83,6 +89,8 @@ DEFAULT_SEGMENTATION_MODEL = "yolo-v9-t-320-seg"
 DEFAULT_LPD_DETECTOR = "yolo-v9-t-384-license-plates"
 DEFAULT_OCR = "cct-xs-v2-global"
 
+DEFAULT_CLIP_VISION = "clip-vit-base-patch32-vision"
+
 OCR_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"
 OCR_PAD_CHAR = "_"
 OCR_MAX_SLOTS = 10
@@ -109,3 +117,21 @@ def resolve_model(name: str | None, fallback: str) -> str:
 
 def global_hint(model: str) -> dict[str, str]:
     return {GLOBAL_OPTION: f"Uses the model from the plugin settings, currently {model}."}
+
+
+def clip_family(vision_model: str) -> str:
+    return vision_model.removesuffix("-vision")
+
+
+CLIP_SCORE_BANDS: dict[str, list[float]] = {
+    "clip-vit-base-patch32": [0.15, 0.38],
+    "clip-vit-base-patch32-datacomp": [0.10, 0.26],
+}
+
+
+def clip_score_band(family: str) -> list[float]:
+    return CLIP_SCORE_BANDS.get(family, CLIP_SCORE_BANDS["clip-vit-base-patch32"])
+
+
+def clip_text_for(vision_model: str) -> str:
+    return f"{clip_family(vision_model)}-text"

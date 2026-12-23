@@ -42,9 +42,7 @@ class NcnnBackend(InferenceBackend):
 
     def adapt(self, image: NDArray, spec: InputSpec) -> Sequence[Any]:
         # ncnn wants one float32 Mat without the batch dim
-        tensor = np.ascontiguousarray(to_tensor(image, spec)[0].astype(np.float32))
-        # a Mat only points at the array's memory, keep the array alive until the extractor ran
-        return [(ncnn.Mat(tensor), tensor)]
+        return [_mat(to_tensor(image, spec)[0].astype(np.float32))]
 
     async def infer(self, inputs: Sequence[Any]) -> Outputs:
         return await asyncio.get_event_loop().run_in_executor(self._executor, self._run, list(inputs))
@@ -61,3 +59,22 @@ class NcnnBackend(InferenceBackend):
             _, mat = extractor.extract(name)
             outputs.append(np.array(mat))
         return outputs
+
+
+class NcnnClipVisionBackend(NcnnBackend):
+    async def infer(self, inputs: Sequence[Any]) -> Outputs:
+        return await super().infer([_mat(inputs[0][0])])
+
+
+class NcnnClipTextBackend(NcnnBackend):
+    async def infer(self, inputs: Sequence[Any]) -> Outputs:
+        ids = inputs[0][0]
+        outputs = await super().infer([_mat(ids.astype(np.int32))])
+        # one embedding per position, the first end token (highest id) carries the sentence
+        return [outputs[0][int(ids.argmax())]]
+
+
+def _mat(array: NDArray) -> tuple[Any, NDArray]:
+    # a Mat only points at the array's memory, keep the array alive until the extractor ran
+    contiguous = np.ascontiguousarray(array)
+    return ncnn.Mat(contiguous), contiguous

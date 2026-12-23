@@ -1,3 +1,8 @@
+## [1.3.8]
+
+- **Search your recordings by describing what you look for.** NCNN now provides CLIP, so AI Search in Recordings works with it, also on a Raspberry Pi. It covers what is recorded from this version on. See [Semantic search](https://docs.cameraui.com/detection/semantic-search).
+- **Integrated Intel graphics are no longer used, detection runs on the CPU there.** Finding a person again and recognizing faces gave wrong results on them. For Intel hardware the OpenVINO plugin is the better choice.
+
 ## [1.3.7]
 
 **Needs camera.ui 2.6.7.**
