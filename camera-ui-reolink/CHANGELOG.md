@@ -1,3 +1,7 @@
+## [1.4.5]
+
+- **Streams need noticeably less CPU.** Video from the camera is passed on in larger pieces instead of many small ones. The picture stays exactly the same.
+
 ## [1.4.4]
 
 - **Pan-tilt cameras that can't move diagonally follow again.** Some models, such as the E1 Outdoor PoE, stood still when autotracking or the joystick asked for a diagonal move. They now move along the direction that matters more, one axis at a time.

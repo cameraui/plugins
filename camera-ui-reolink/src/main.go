@@ -22,6 +22,7 @@ const (
 	defaultRTSPPort    = 8556
 	defaultWebhookPort = 8557
 	adoptProbeTimeout  = 45 * time.Second
+	channelInfoTimeout = 10 * time.Second
 	lensFluentWait     = 10 * time.Second
 	nvrRefreshTimeout  = 15 * time.Second
 	storageKeyNVRs     = "nvrs"
@@ -940,7 +941,10 @@ func probeCamera(ctx context.Context, device baichuan.DiscoveredDevice, username
 
 	// msg 80 on an NVR describes the recorder, not the camera on this channel
 	if result.loginInfo.IsNVR() {
-		result.info, _ = client.GetChannelDevInfo(ctx, channel)
+		// the recorder doesn't answer for a sleeping or dead battery camera, the probe has to go on without it
+		infoCtx, cancel := context.WithTimeout(ctx, channelInfoTimeout)
+		result.info, _ = client.GetChannelDevInfo(infoCtx, channel)
+		cancel()
 	} else {
 		result.info, _ = client.GetDevInfo(ctx)
 	}
