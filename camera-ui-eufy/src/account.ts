@@ -1,4 +1,4 @@
-import { EufyMega, FileFcmStore, FileSessionStore, MODEL_REGISTRY } from '@mega-yfue/eufy-sdk';
+import { EufyMega, FileFcmStore, FileSessionStore, resolveDevice } from '@mega-yfue/eufy-sdk';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -152,7 +152,13 @@ export function accountKey(credentials: AccountCredentials): string {
 
 export function isCameraRecord(record: EufyDevice): boolean {
   // a video lock keeps its lock class and streams through its camera capability
-  return record.deviceClass === 'camera' || MODEL_REGISTRY[record.model.trim().toUpperCase()]?.caps?.includes('camera') === true;
+  if (record.deviceClass === 'camera') return true;
+  return resolveDevice({ deviceType: deviceType(record), model: record.model, category: record.category }).capabilities.includes('camera');
+}
+
+function deviceType(record: EufyDevice): number | undefined {
+  const type = (record.raw as { device_type?: unknown } | undefined)?.device_type;
+  return typeof type === 'number' ? type : undefined;
 }
 
 function hash(value: string): string {

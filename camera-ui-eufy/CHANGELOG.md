@@ -1,3 +1,14 @@
+## [2.2.5]
+
+- **Guard mode can be changed again on a HomeBase 3.** Since version 2.2.3 some HomeBase 3 kept their old mode.
+- **The RTSP stream mode starts again on cameras shared with the account camera.ui uses.** The cameras refused it since version 2.2.3.
+- **Live view no longer fails after camera.ui has run for a few days.** This hit the eufyCam S4 (T8172), among others, and only a restart helped.
+- **Pan and tilt work on the Floodlight Cam S330 (T8423).** The camera refused to move before.
+- **More cameras that run without a HomeBase get a guard mode control.** Before, only a few models had one.
+- **Locks that connect without a HomeBase or bridge show the right battery level.** Some showed a wrong charge before.
+- **The Flood and Freeze Sensor E20, Glass Break Sensor E10, Key Fob E10 and Panic Button E10 no longer show up as cameras.**
+- **The model of a Eufy device shows its model code, such as T8410, instead of a product name.**
+
 ## [2.2.4]
 
 - **Live view works again on the Pet Camera D605 (T7200), the 4G Starlight Cam (T8152, T8153) and the T7203, T8360 and T8440.** It failed since version 2.2.3.
