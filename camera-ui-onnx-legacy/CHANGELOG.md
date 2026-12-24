@@ -1,3 +1,7 @@
+## [1.3.9]
+
+- **Detection on the CPU needs much less of it.** Between two pictures the plugin no longer keeps the CPU busy. Most noticeable on small systems such as an Intel N100. With a GPU little changes.
+
 ## [1.3.8]
 
 - **Takes less disk space.** Prepared models from older versions are deleted at the start.

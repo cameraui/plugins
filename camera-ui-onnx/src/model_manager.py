@@ -148,6 +148,8 @@ def _provider_name(provider: Any) -> str:
 
 def _session_options() -> Any:
     options = ort.SessionOptions()
+    # idle threads would keep spinning between two frames, on small cpus that costs more than the inference
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     allowed = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
     # onnxruntime pins its threads to cores by index, which fails in a narrower cpuset like an LXC container
     if allowed and allowed != set(range(os.cpu_count() or 0)):
