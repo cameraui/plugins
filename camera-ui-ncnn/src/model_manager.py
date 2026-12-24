@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable, Mapping
 from typing import Any
+
+# openmp reads it once while ncnn loads, by default its threads keep spinning between two frames
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 
 import ncnn
 from camera_ui_ml import BaseModelManager, InferenceBackend
@@ -92,6 +96,8 @@ class NcnnModelManager(BaseModelManager):
         net.opt.use_vulkan_compute = use_vulkan
         # clip vectors drift too far from the other backends in fp16
         net.opt.use_fp16_arithmetic = fp16_arithmetic
+        # ms, macos ignores OMP_WAIT_POLICY
+        net.opt.openmp_blocktime = 1
         if use_vulkan and vulkan_device is not None:
             net.set_vulkan_device(vulkan_device)
         net.load_param(param_path)

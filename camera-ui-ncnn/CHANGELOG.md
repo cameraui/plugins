@@ -1,3 +1,7 @@
+## [1.3.9]
+
+- **Detection needs less CPU.** Between two pictures the plugin no longer keeps the CPU busy. Most noticeable on Windows and macOS, on Windows also with a graphics card.
+
 ## [1.3.8]
 
 - **Search your recordings by describing what you look for.** NCNN now provides CLIP, so AI Search in Recordings works with it, also on a Raspberry Pi. It covers what is recorded from this version on. See [Semantic search](https://docs.cameraui.com/detection/semantic-search).
