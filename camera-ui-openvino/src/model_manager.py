@@ -30,6 +30,11 @@ class OpenVinoModelManager(BaseModelManager):
             self._core.set_property({"CACHE_DIR": cache_dir})
         except Exception as error:
             logger.log(f"Model compile cache unavailable ({error})")
+        try:
+            # by default Intel's driver keeps a CPU core busy polling until the GPU is done
+            self._core.set_property("GPU", {"GPU_QUEUE_THROTTLE": "LOW"})
+        except Exception as error:
+            logger.debug(f"GPU queue throttle unavailable ({error})")
 
     def model_files(self, model_name: str) -> Mapping[str, tuple[str, str]]:
         xml_rel, bin_rel = self._rel_files(model_name)
