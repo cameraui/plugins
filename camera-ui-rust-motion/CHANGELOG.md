@@ -1,3 +1,7 @@
+## [1.2.10]
+
+- **Motion detection needs less CPU.** Checking a picture takes 40 to 55 % less time on an Intel N100, it saves the most with a lot of movement.
+
 ## [1.2.9]
 
 **Needs camera.ui 2.6.0.**

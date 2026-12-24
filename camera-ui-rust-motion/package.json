@@ -20,7 +20,7 @@
     "update": "updates -M npm,pypi,go,cargo,docker -u"
   },
   "dependencies": {
-    "@camera.ui/rust-detector": "~0.0.13"
+    "@camera.ui/rust-detector": "~0.0.15"
   },
   "devDependencies": {
     "@camera.ui/cli": "^0.2.11",
