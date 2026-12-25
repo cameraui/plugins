@@ -119,3 +119,14 @@ jobs:
         run: |
           npm install -g npm@11.18.0
           npx cui publish --${{ needs.resolve.outputs.dist_tag }} --yes --provenance
+
+      - name: Post to Discord
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOKS: ${{ secrets.DISCORD_WEBHOOKS }}
+          REPO_IS_PUBLIC: "true"
+        run: |
+          CHANNEL="${PLUGIN#camera-ui-}"
+          TITLE="$(node -p "require('./$PLUGIN/package.json').displayName")"
+          URL="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/$PLUGIN/CHANGELOG.md"
+          node .github/scripts/discord-release.mjs "${CHANNEL%-legacy},updates" "$TITLE" "$VERSION" "$URL" "$PLUGIN/CHANGELOG.md"
