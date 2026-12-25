@@ -669,7 +669,8 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
     const id = this.presetIds.get(value);
     if (id === undefined) throw new Error(`Unknown preset ${value}`);
     await runCommand(this.logger, `move to ${value}`, async () => {
-      await required(this.device?.ptz?.(), this.displayName).preset().goto(id);
+      // goto sends the app's save frame and overwrites the preset, preview sends its go-to
+      await required(this.device?.ptz?.(), this.displayName).preset().preview(id);
       await super.setTargetPreset(value);
     });
   }
@@ -705,7 +706,9 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
     try {
       const presets = await actions.list();
       this.presetIds.clear();
-      for (const preset of presets) this.presetIds.set(`Preset ${preset.id}`, preset.id);
+      for (const preset of presets) {
+        if (preset.raw.enable !== 0) this.presetIds.set(`Preset ${preset.id}`, preset.id);
+      }
       this.setPresets([...this.presetIds.keys()]);
       if (this.presetIds.size > 0) this.capabilities = [...this.capabilities, PTZCapability.Presets];
     } catch (error) {

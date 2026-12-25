@@ -1,3 +1,9 @@
+## [2.2.6]
+
+- **Choosing a pan and tilt preset moves the camera to it.** Before, the camera stayed where it was and the preset was saved again at that position. Presets changed this way have to be set again in the Eufy app.
+- **The preset list shows only the presets that are saved.** Empty slots no longer show up as presets.
+- **The Smart Lock E30, E31, C34 and FamiLock E35 no longer show up as cameras.**
+
 ## [2.2.5]
 
 - **Guard mode can be changed again on a HomeBase 3.** Since version 2.2.3 some HomeBase 3 kept their old mode.
