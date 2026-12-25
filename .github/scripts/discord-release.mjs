@@ -7,9 +7,9 @@ const MAX_ENTRIES = 8;
 
 function changes() {
   if (!changelog) return '';
-  const base = wanted.split('-')[0];
   const sections = readFileSync(changelog, 'utf8').split(/^## /m);
-  const section = sections.find((text) => text.startsWith(`[${wanted}]`)) ?? sections.find((text) => text.startsWith(`[${base}]`)) ?? '';
+  const find = (name) => sections.find((text) => text.startsWith(`[${name}]`) || text.startsWith(`${name}\n`));
+  const section = find(wanted) ?? find(wanted.split('-')[0]) ?? '';
   const note = section.match(/^\*\*(.+?)\*\*/m)?.[0];
   const entries = [...section.matchAll(/^- \*\*(.+?)\*\*/gm)].map(([, lead]) => `- ${lead}`);
   const more = entries.length > MAX_ENTRIES ? [`- [and ${entries.length - MAX_ENTRIES} more](${url})`] : [];
