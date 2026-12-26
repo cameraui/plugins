@@ -23,8 +23,8 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@camera.ui/cli": "^0.2.11",
-    "@camera.ui/sdk": "^1.5.7",
+    "@camera.ui/cli": "^0.2.12",
+    "@camera.ui/sdk": "^1.5.8",
     "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "26.6.12",
     "@types/ws": "^8.18.2",
