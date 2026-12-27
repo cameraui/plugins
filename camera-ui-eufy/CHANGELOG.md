@@ -1,3 +1,7 @@
+## [2.2.7]
+
+- **A HomeBase or an NVR S4 Max without a battery no longer shows a battery level.** Some showed a low battery before.
+
 ## [2.2.6]
 
 - **Choosing a pan and tilt preset moves the camera to it.** Before, the camera stayed where it was and the preset was saved again at that position. Presets changed this way have to be set again in the Eufy app.
