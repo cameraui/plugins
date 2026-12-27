@@ -401,7 +401,7 @@ export class SensorBridge {
       const bind = addresses.length ? addresses : ['0.0.0.0'];
       if (!configured.length) {
         this.logger.attention(
-          'No server addresses are set. If live streams stutter or fail, select your wired LAN address in Settings > Remote > Network or, on a worker, in Workers.',
+          'No server addresses are set. If live streams stutter or fail, pick your wired LAN address in Settings > Remote access > Network or, on a worker, in Workers.',
         );
       }
 
