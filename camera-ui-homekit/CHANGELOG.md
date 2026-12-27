@@ -1,3 +1,7 @@
+## [1.4.3]
+
+- Minor bugfixes
+
 ## [1.4.2]
 
 **Needs camera.ui 2.6.7.**
