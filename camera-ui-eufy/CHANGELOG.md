@@ -1,3 +1,9 @@
+## [2.2.8]
+
+- **Locking and unlocking works on the Smart Lock C110 and the Smart Lock T8503.** Before, the command failed with an error.
+- **Locking and unlocking moves the bolt on every Smart Lock Touch & Wi-Fi.** Some reported the command as done while the bolt stayed where it was.
+- **Start, pause and return to dock work on the RoboVac S1 Pro.** Before, each of them failed with an error.
+
 ## [2.2.7]
 
 - **A HomeBase or an NVR S4 Max without a battery no longer shows a battery level.** Some showed a low battery before.
