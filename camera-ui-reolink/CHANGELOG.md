@@ -1,3 +1,7 @@
+## [1.4.6]
+
+- **Updated dependencies.**
+
 ## [1.4.5]
 
 - **Streams need noticeably less CPU.** Video from the camera is passed on in larger pieces instead of many small ones. The picture stays exactly the same.
