@@ -1,3 +1,8 @@
+## [2.2.9]
+
+- **Some battery cameras without a HomeBase no longer drain their battery while nobody watches.** Each time they went to sleep, they were woken again right away.
+- **Live audio plays on more cameras, such as the SoloCam S340 and E30.** Part of their sound arrived in a form the plugin could not play.
+
 ## [2.2.8]
 
 - **Locking and unlocking works on the Smart Lock C110 and the Smart Lock T8503.** Before, the command failed with an error.
