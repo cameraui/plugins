@@ -5,6 +5,7 @@ export type StreamMode = 'p2p' | 'rtsp';
 
 export interface EufyCameraStorage {
   streamMode?: StreamMode;
+  s4AllLenses?: boolean;
 }
 
 export interface StorageValues {

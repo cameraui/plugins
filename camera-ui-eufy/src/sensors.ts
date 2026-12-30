@@ -278,8 +278,9 @@ export class EufySirenControl extends SirenControl implements BindableSensor {
     await runCommand(this.logger, 'stop the siren', async () => {
       const device = required(this.device, this.displayName);
       const siren = required(device.siren?.(), this.displayName);
-      if (!siren.stop) throw new Error(`${this.displayName} has no siren that can be stopped`);
-      await siren.stop(sirenTypes(device));
+      const types = sirenTypes(device);
+      if (!siren.stop || !types.length) throw new Error(`${this.displayName} has no siren that can be stopped`);
+      await siren.stop(types);
       clearTimeout(this.resetTimer);
       await super.setInactive();
     });
@@ -637,12 +638,14 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
   private readonly presetIds = new Map<string, number>();
   private presetsRequested = false;
   private lastStepAt = 0;
+  private stepping = false;
   private movingTimer?: NodeJS.Timeout;
 
   constructor(
     public device: Device | undefined,
     private readonly logger: LoggerService,
     private readonly batteryPowered: boolean,
+    private readonly paused: () => boolean = () => false,
   ) {
     super('Eufy PTZ');
     this.capabilities = [PTZCapability.Pan, PTZCapability.Tilt, PTZCapability.RelativeMove, PTZCapability.VelocityControl];
@@ -685,7 +688,8 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
     if (pan === 0 && tilt === 0) return;
 
     const now = Date.now();
-    if (throttle && now - this.lastStepAt < PTZ_STEP_INTERVAL_MS) return;
+    const interval = this.device?.sn.startsWith('T8172') && Math.max(Math.abs(pan), Math.abs(tilt)) >= 0.6 ? 430 : PTZ_STEP_INTERVAL_MS;
+    if (this.paused() || this.stepping || (throttle && now - this.lastStepAt < interval)) return;
     this.lastStepAt = now;
 
     const direction = Math.abs(pan) >= Math.abs(tilt) ? (pan > 0 ? PtzDirection.right : PtzDirection.left) : tilt > 0 ? PtzDirection.up : PtzDirection.down;
@@ -694,9 +698,14 @@ export class EufyPtzControl extends PTZControl implements BindableSensor {
     clearTimeout(this.movingTimer);
     this.movingTimer = setTimeout(() => this.setMoving(false), PTZ_STEP_INTERVAL_MS);
 
-    await runCommand(this.logger, `move the camera ${direction}`, async () => {
-      await required(this.device?.ptz?.(), this.displayName).rotate(direction);
-    });
+    this.stepping = true;
+    try {
+      await runCommand(this.logger, `move the camera ${direction}`, async () => {
+        await required(this.device?.ptz?.(), this.displayName).rotate(direction);
+      });
+    } finally {
+      this.stepping = false;
+    }
   }
 
   private async loadPresets(): Promise<void> {
@@ -731,7 +740,7 @@ function sirenTypes(device: Device): number[] {
     .details.find((detail) => detail.capability === 'siren')
     ?.actions.find((action) => action.name === 'trigger');
   const listed = trigger?.args?.[0]?.values?.map(Number) ?? [];
-  return SIREN_TYPES.filter((type) => listed.includes(type)).slice(0, 1);
+  return (device.sn.startsWith('T8172') ? [0] : SIREN_TYPES).filter((type) => listed.includes(type)).slice(0, 1);
 }
 
 function required<T>(value: T | false | undefined, name: string): T {
@@ -745,8 +754,14 @@ export function cameraLight(device: Device | undefined): EufyLight | undefined {
   return {
     isOn: light.isOn,
     brightness: light.brightness,
-    on: () => light.on?.(),
-    off: () => light.off?.(),
+    on: () => {
+      if (!light.on) throw Error('Spotlight on unsupported');
+      return light.on();
+    },
+    off: () => {
+      if (!light.off) throw Error('Spotlight off unsupported');
+      return light.off();
+    },
     setBrightness: (value) => light.setBrightness?.(value),
   };
 }

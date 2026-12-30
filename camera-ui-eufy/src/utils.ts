@@ -273,7 +273,9 @@ export function isMultiLens(device: Device): boolean {
   return (device.camera?.()?.views?.()?.length ?? 1) > 1;
 }
 
-export function lensOptions(device: Device, view: number): { view?: number } {
+export function lensOptions(device: Device, view: number, allLenses = false): { view?: number } {
+  // Omit view to request the native lens page in one SDK session.
+  if (allLenses && view === 0 && device.sn?.startsWith('T8172')) return {};
   // eufy refuses a lens on a camera with only one
   return isMultiLens(device) ? { view } : {};
 }

@@ -37,6 +37,7 @@ export class EufyLiveSource implements Source {
   private audioDecided = false;
   private keyframeSeen = false;
   private startedAt = 0;
+  private activeConfig?: LiveVideoConfig;
   private closed = false;
   private abortProbe?: (error: Error) => void;
 
@@ -45,9 +46,12 @@ export class EufyLiveSource implements Source {
     private readonly view: number,
     private readonly maxDurationMs: number,
     private readonly logger: Logger,
+    private readonly allLenses = false,
+    private readonly observe?: (frame: LiveVideoConfig & { at: number }) => void,
   ) {}
 
   public async open(): Promise<StreamInfo> {
+    this.activeConfig = undefined;
     this.closed = false;
     this.audioDecided = false;
     this.keyframeSeen = false;
@@ -59,7 +63,7 @@ export class EufyLiveSource implements Source {
     const live = this.device.camera?.()?.live;
     if (!live) throw new Error(`${this.device.name} offers no live stream`);
 
-    const consumer = await live(lensOptions(this.device, this.view));
+    const consumer = await live(lensOptions(this.device, this.view, this.allLenses));
     if (this.closed) {
       consumer.stop();
       throw closedError();
@@ -97,6 +101,10 @@ export class EufyLiveSource implements Source {
       const info = await multi.open();
       if (this.closed) throw closedError();
 
+      if (this.device.sn.startsWith('T8172')) {
+        const mode = this.allLenses ? 'all' : 'default';
+        this.logger.log?.(`S4 stream ready: ${this.device.name} request=${mode} ${probe.config.width}x${probe.config.height} ${probe.config.codec}`);
+      }
       this.tracks = info.tracks;
       return info;
     } catch (error) {
@@ -153,6 +161,7 @@ export class EufyLiveSource implements Source {
       this.abortProbe = (error) => settle(() => reject(error));
 
       consumer.on('video-config', (next) => {
+        this.activeConfig = next;
         config = next;
       });
       consumer.on('video', (frame) => {
@@ -219,6 +228,9 @@ export class EufyLiveSource implements Source {
       this.logger.warn?.(`${this.device.name} switched from ${this.videoCodec} to ${frame.codec}, restarting the stream`);
       this.endInputs();
       return;
+    }
+    if (frame.keyframe && this.activeConfig && this.observe) {
+      this.observe({ ...this.activeConfig, at: Date.now() });
     }
     this.videoTimeline.push(frame.sourceTimestamp);
     if (!video.write(frame.data)) this.consumer?.pause();
