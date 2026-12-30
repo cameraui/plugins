@@ -1,3 +1,6 @@
+import { hardwareFields } from './s4-hardware.js';
+import { Focus } from './s4-focus.js';
+import { s4Quality, type S4Frame } from './s4-quality.js';
 import { DoorbellTrigger } from '@camera.ui/sdk';
 import { Relay, RtspServerSink } from '@seydx/rtsp';
 
@@ -14,9 +17,11 @@ import {
   EufySecuritySystem,
   EufySirenControl,
 } from './sensors.js';
+import { ownsMotor } from './lenses.js';
 import { EufyLiveSource } from './stream.js';
 import { EufyTalkback, TALKBACK_ADVERTISE } from './talkback.js';
-import { batteryLevel, errorMessage, isMultiLens, lensOptions } from './utils.js';
+import { trackingSettings } from './tracking.js';
+import { batteryLevel, errorMessage, lensOptions } from './utils.js';
 
 import type { CameraDevice, DeviceStorage, LoggerService, Sensor, SnapshotInterface, StreamingInterface } from '@camera.ui/sdk';
 import type { AnyDeviceEvent, Device } from '@mega-yfue/eufy-sdk';
@@ -72,6 +77,9 @@ export class EufyCamera {
   private lightControl?: EufyLightControl;
   private sirenControl?: EufySirenControl;
   private ptzControl?: EufyPtzControl;
+  private focus?: Focus;
+  private s4Frame?: S4Frame;
+  private reportedViews?: readonly number[];
   private cameraSwitch?: EufyCameraSwitch;
   private securitySystem?: EufySecuritySystem;
   private lockControl?: EufyLockControl;
@@ -81,8 +89,21 @@ export class EufyCamera {
     public readonly cameraDevice: CameraDevice,
     public readonly sn: string,
     public readonly view: number,
+    private readonly hasSiblingView: () => boolean = () => false,
   ) {
     this.logger = cameraDevice.logger;
+    if (view === 0 && sn.startsWith('T8172'))
+      this.focus = new Focus(
+        cameraDevice,
+        () => this.device,
+        () =>
+          this.storage?.values.s4AllLenses === true &&
+          !this.hasSiblingView() &&
+          this.streamMode === 'p2p' &&
+          !!this.s4Frame &&
+          Date.now() - this.s4Frame.at < 20000 &&
+          Math.abs(this.s4Frame.width / this.s4Frame.height - 8 / 9) < 0.04,
+      );
   }
 
   public bind(device: Device, context: EufyContext): Promise<void> {
@@ -104,6 +125,7 @@ export class EufyCamera {
         this.lockControl?.refresh();
         if (this.streamMode === 'p2p') await this.ensureRelay();
         await this.cameraDevice.connect();
+        this.focus?.start();
       } catch (error) {
         await this.detach();
         throw error;
@@ -113,6 +135,10 @@ export class EufyCamera {
 
   public unbind(): Promise<void> {
     return this.serialize(() => this.detach());
+  }
+
+  public get boundDevice(): Device | undefined {
+    return this.device;
   }
 
   public refreshSensors(): Promise<void> {
@@ -150,7 +176,7 @@ export class EufyCamera {
     if (!camera.snapshotLive || (!forceNew && this.context?.client.powerTierOf(device.sn) === 'battery')) return undefined;
 
     try {
-      const shot = await camera.snapshotLive(lensOptions(device, this.view));
+      const shot = await camera.snapshotLive(lensOptions(device, this.view, this.storage?.values.s4AllLenses));
       return toArrayBuffer(shot.jpeg);
     } catch (error) {
       this.logger.warn(`Could not capture a snapshot: ${errorMessage(error)}`);
@@ -217,6 +243,8 @@ export class EufyCamera {
   }
 
   private async detach(): Promise<void> {
+    await this.focus?.stop();
+    this.s4Frame = undefined;
     const wasBound = this.device !== undefined;
     await this.stopRelay();
     this.device = undefined;
@@ -257,13 +285,24 @@ export class EufyCamera {
   private async addSensors(device: Device, context: EufyContext): Promise<void> {
     const camera = device.camera?.();
     const batteryPowered = context.client.powerTierOf(device.sn) === 'battery';
-    const dualLens = isMultiLens(device);
-
-    // pan and tilt move the second lens of a dual-lens camera, which is a camera of its own
-    if (this.view > 0) {
-      if (!this.ptzControl && device.ptz?.()) this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger, batteryPowered));
-      return;
+    const reported = camera?.views?.();
+    if (reported?.length) this.reportedViews = [...reported];
+    const views = this.reportedViews;
+    const combined = device.sn.startsWith('T8172') && this.view === 0 && this.storage?.values.s4AllLenses === true;
+    const ownsPtz = combined ? !this.hasSiblingView() : ownsMotor(this.view, views);
+    // A late sensor list can identify the primary view as fixed after the first bind.
+    if (this.ptzControl && !ownsPtz) {
+      const previous = this.ptzControl;
+      await this.cameraDevice.removeSensor(previous.id);
+      previous.device = undefined;
+      const index = this.bindables.indexOf(previous);
+      if (index >= 0) this.bindables.splice(index, 1);
+      this.ptzControl = undefined;
     }
+    if (ownsPtz && !this.ptzControl && device.ptz?.()) {
+      this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger, batteryPowered, () => this.focus?.paused() ?? false));
+    }
+    if (this.view > 0) return;
 
     this.motionSensor ??= await this.add(new EufyMotionSensor('Eufy Motion'));
     this.objectSensor ??= await this.add(new EufyObjectSensor('Eufy Object'));
@@ -286,10 +325,6 @@ export class EufyCamera {
 
     if (!this.sirenControl && device.siren?.()?.trigger) {
       this.sirenControl = await this.addBindable(new EufySirenControl(device, this.logger));
-    }
-
-    if (!this.ptzControl && device.ptz?.() && !dualLens) {
-      this.ptzControl = await this.addBindable(new EufyPtzControl(device, this.logger, batteryPowered));
     }
 
     // the sdk leaves out on and off where it does not know the power wire
@@ -333,7 +368,18 @@ export class EufyCamera {
     const logger = this.createRelayLogger(context);
     const talkback = new EufyTalkback(device, logger);
     const relay = new Relay({
-      source: new EufyLiveSource(device, this.view, context.maxLiveStreamDuration * 1000, logger),
+      source: new EufyLiveSource(
+        device,
+        this.view,
+        context.maxLiveStreamDuration * 1000,
+        logger,
+        this.storage?.values.s4AllLenses,
+        this.view === 0 && device.sn.startsWith('T8172')
+          ? (frame) => {
+              this.s4Frame = frame;
+            }
+          : undefined,
+      ),
       idleTimeout: context.client.powerTierOf(device.sn) === 'battery' ? 10_000 : 30_000,
       stallTimeout: 8_000,
       logger,
@@ -415,9 +461,43 @@ export class EufyCamera {
   }
 
   private createStorage(device: Device): DeviceStorage<EufyCameraStorage> {
-    if (!this.offersRtsp(device)) return this.cameraDevice.createStorage<EufyCameraStorage>([]);
+    const tracking = trackingSettings(device, this.view, () => this.requireDevice());
+    if (this.focus && this.view === 0) tracking.push(...this.focus.fields(), ...hardwareFields(() => this.requireDevice(), this.logger));
+    tracking.push(
+      ...s4Quality(
+        device,
+        this.view,
+        () => this.requireDevice(),
+        () => this.s4Frame,
+      ),
+    );
+    if (this.view === 0 && device.sn.startsWith('T8172')) {
+      tracking.push({
+        type: 'boolean',
+        key: 's4AllLenses',
+        title: 'S4 native all-lens stream',
+        description: 'Request all lenses on one P2P stream. Layout depends on firmware. Leave separate lens feeds unused in this mode.',
+        store: true,
+        defaultValue: false,
+        onSet: async (enabled: boolean) =>
+          this.serialize(async () => {
+            if (enabled && this.hasSiblingView()) throw Error('Remove the separate S4 lens before enabling combined mode');
+            if (!this.device || this.streamMode !== 'p2p') return;
+            await this.cameraDevice.disconnect();
+            try {
+              await this.stopRelay();
+              await this.ensureRelay();
+              if (this.context) await this.addSensors(this.device, this.context);
+            } finally {
+              await this.cameraDevice.connect();
+            }
+          }),
+      });
+    }
+    if (!this.offersRtsp(device)) return this.cameraDevice.createStorage<EufyCameraStorage>(tracking);
 
     return this.cameraDevice.createStorage<EufyCameraStorage>([
+      ...tracking,
       {
         type: 'string',
         key: 'streamMode',

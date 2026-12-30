@@ -4,6 +4,7 @@ import { installNativeLogging } from '@seydx/rtsp';
 
 import { accountKey, EufyAccount, isCameraRecord } from './account.js';
 import { cameraName, cameraNativeId, EufyCamera, parseCameraNativeId } from './camera.js';
+import { updateViews } from './lenses.js';
 import { StationHistory } from './history.js';
 import { createStandaloneSensor, discoverStandaloneSensors } from './standalone.js';
 import { COUNTRIES, errorMessage } from './utils.js';
@@ -165,6 +166,17 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
   }
 
   public async onDiscoverCameras(): Promise<DiscoveredCamera[]> {
+    // Read only already bound SDK devices. Refreshing discovery must not wake sleeping cameras.
+    for (const controller of this.cameras.values()) {
+      const device = controller.boundDevice;
+      if (device && updateViews(this.views, device)) {
+        try {
+          await controller.refreshSensors();
+        } catch (error) {
+          this.logger.warn(`Could not refresh lens controls: ${errorMessage(error)}`);
+        }
+      }
+    }
     return this.discoveredCameras();
   }
 
@@ -367,13 +379,18 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
 
   private async onCapabilitiesGained(account: EufyAccount, sn: string): Promise<void> {
     if (this.account !== account) return;
+    let changed = false;
     for (const controller of this.cameras.values()) {
       if (controller.sn !== sn) continue;
       try {
+        if (controller.boundDevice && updateViews(this.views, controller.boundDevice)) changed = true;
         await controller.refreshSensors();
       } catch (error) {
         this.logger.warn(`Could not add the new controls of ${controller.cameraDevice.name}: ${errorMessage(error)}`);
       }
+    }
+    if (changed && this.account === account) {
+      await this.pushDiscoveredCameras().catch((error: unknown) => this.logger.warn(`Could not publish lens changes: ${errorMessage(error)}`));
     }
   }
 
@@ -417,7 +434,7 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
 
     let controller = this.cameras.get(nativeId);
     if (!controller) {
-      controller = new EufyCamera(cameraDevice, sn, view);
+      controller = new EufyCamera(cameraDevice, sn, view, () => [...this.cameras.values()].some((other) => other.sn === sn && other.view !== view));
       this.cameras.set(nativeId, controller);
     }
 
@@ -427,6 +444,11 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
       this.rememberViews(device);
       if (this.records.get(device.stationSn)?.model === 'T9000' && device.stationSn !== sn) this.history?.watch(device.stationSn);
       await controller.bind(device, this.createContext(account));
+      if (sn.startsWith('T8172')) {
+        for (const sibling of this.cameras.values()) {
+          if (sibling !== controller && sibling.sn === sn) await sibling.refreshSensors();
+        }
+      }
       if (this.account !== account) await controller.unbind();
       if (this.storage.values.debug) this.logger.debug(`Initialized camera ${device.name}`);
     } catch (error) {
@@ -503,9 +525,8 @@ export default class Eufy extends BasePlugin<StorageValues> implements Discovery
   }
 
   private rememberViews(device: Device): readonly number[] {
-    const views = device.camera?.()?.views?.() ?? [0];
-    this.views.set(device.sn, views);
-    return views;
+    updateViews(this.views, device);
+    return this.views.get(device.sn) ?? [0];
   }
 
   private isIgnored(sn: string): boolean {
