@@ -1,3 +1,7 @@
+## [1.3.10]
+
+- **Faces in saved pictures are recognized.** A photo you add to a person and faces read again from stored pictures gave no result with NCNN.
+
 ## [1.3.9]
 
 - **Detection needs less CPU.** Between two pictures the plugin no longer keeps the CPU busy. Most noticeable on Windows and macOS, on Windows also with a graphics card.
