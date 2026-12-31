@@ -18,6 +18,7 @@ from camera_ui_sdk import (
     PluginAPI,
 )
 from wyzeapy import Wyzeapy
+from wyzeapy.exceptions import RefreshTokenError
 from wyzeapy.services.camera_service import Camera as WyzeCamera
 from wyzeapy.services.camera_service import CameraService
 from wyzeapy.wyze_auth_lib import Token
@@ -185,7 +186,8 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
                 await self.api.deviceManager.pushDiscoveredCameras([self._to_discovered_camera(wyze_camera)])
 
     async def _start(self) -> None:
-        if self.storage.values.get("accessToken") and self.storage.values.get("refreshToken"):
+        # logging out clears the password
+        if self.storage.values.get("password"):
             try:
                 await self._connect()
             except Exception as e:
@@ -198,26 +200,36 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
         self._camera_service = None
 
     async def _connect(self) -> None:
-        self._wyze_client = await Wyzeapy.create()
+        values = self.storage.values
+        access_token = values.get("accessToken")
+        refresh_token = values.get("refreshToken")
 
         token = None
-        access_token: str | None = self.storage.values.get("accessToken")
-        refresh_token: str | None = self.storage.values.get("refreshToken")
-
         if access_token and refresh_token:
             token = Token(access_token=access_token, refresh_token=refresh_token)
 
-        await self._wyze_client.login(
-            self.storage.values["username"],
-            self.storage.values["password"],
-            self.storage.values["apiId"],
-            self.storage.values["apiKey"],
-            token,
+        try:
+            await self._login(values, token)
+        except RefreshTokenError:
+            await self._login(values)
+
+    async def _login(self, values: WyzeConfig, token: Token | None = None) -> None:
+        client = await Wyzeapy.create()
+        token = await client.login(
+            email=values["username"],
+            key_id=values["apiId"],
+            api_key=values["apiKey"],
+            password=values["password"],
+            token=token,
         )
-        await self._load_cameras(self._wyze_client)
+
+        self._wyze_client = client
+        self.storage.values = values
+        await self._on_token_update(token)
+        client.register_for_token_callback(self._on_token_update)
+        await self._load_cameras(client)
 
     async def _load_cameras(self, client: Wyzeapy) -> None:
-        client.register_for_token_callback(self._on_token_update)
         self._camera_service = await client.camera_service
         # wyzeapy keeps subscribers in a list shared by every service, a new login would poll the old cameras too
         self._camera_service._subscribers = []
@@ -294,18 +306,7 @@ class Wyze(BasePlugin[WyzeConfig], DiscoveryProvider):
             return None
 
         try:
-            self._wyze_client = await Wyzeapy.create()
-            await self._wyze_client.login(
-                values["username"],
-                values["password"],
-                values["apiId"],
-                values["apiKey"],
-            )
-
-            self.storage.values = values
-            await self.storage.save()
-            await self._load_cameras(self._wyze_client)
-
+            await self._login(values)
             return {"toast": {"message": "Logged in successfully!", "type": "success"}}
 
         except Exception as e:

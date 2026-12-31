@@ -1,3 +1,8 @@
+## [1.3.1]
+
+- The plugin stays connected to Wyze after a restart. Before, you often had to log in again
+- Update dependencies
+
 ## [1.3.0]
 
 **Needs camera.ui 2.6.0.**
