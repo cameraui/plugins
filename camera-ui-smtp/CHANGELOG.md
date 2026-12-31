@@ -1,3 +1,8 @@
+## [1.2.10]
+
+- **Motion ends without a second email.** Beside another motion plugin, the sensor stayed on after the first email. It now ends after the camera's **Motion timeout**. See [Motion detection](https://docs.cameraui.com/detection/motion)
+- An email with the **Motion Off Text** no longer starts motion when **Motion On Text** is empty
+
 ## [1.2.9]
 
 **Needs camera.ui 2.6.0.**

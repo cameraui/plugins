@@ -71,19 +71,18 @@ export default class SMTPPlugin extends BasePlugin<StorageValues> {
   }
 
   public async onCameraReleased(cameraId: string): Promise<void> {
-    const entry = this.cameras.get(cameraId);
-    if (entry) {
-      this.cameras.delete(cameraId);
-    }
+    this.cameras.get(cameraId)?.sensor.stopTimer();
+    this.cameras.delete(cameraId);
   }
 
   private stop(): void {
     this.server?.close();
+    for (const { sensor } of this.cameras.values()) sensor.stopTimer();
     this.cameras.clear();
   }
 
   private async initializeCamera(camera: CameraDevice): Promise<void> {
-    const sensor = new SMTPMotionSensor();
+    const sensor = new SMTPMotionSensor(camera);
     await camera.addSensor(sensor);
 
     this.cameras.set(camera.id, { camera, sensor });
@@ -150,12 +149,10 @@ export default class SMTPPlugin extends BasePlugin<StorageValues> {
         for (const { sensor } of matchingEntries) {
           const { onText, offText } = sensor;
 
-          if (!onText || parsed.text?.includes(onText)) {
-            sensor.reportDetections(true);
-          }
-
           if (offText && parsed.text?.includes(offText)) {
-            sensor.reportDetections(false);
+            sensor.endMotion();
+          } else if (!onText || parsed.text?.includes(onText)) {
+            sensor.startMotion();
           }
         }
       }

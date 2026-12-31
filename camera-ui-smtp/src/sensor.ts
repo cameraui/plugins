@@ -1,6 +1,6 @@
 import { MotionSensor } from '@camera.ui/sdk';
 
-import type { JsonSchema } from '@camera.ui/sdk';
+import type { CameraDevice, JsonSchema } from '@camera.ui/sdk';
 
 export interface SMTPSensorStorageValues {
   email: string;
@@ -9,7 +9,9 @@ export interface SMTPSensorStorageValues {
 }
 
 export class SMTPMotionSensor extends MotionSensor<SMTPSensorStorageValues> {
-  constructor() {
+  private endTimer?: NodeJS.Timeout;
+
+  constructor(private readonly cameraDevice: CameraDevice) {
     super('SMTP Motion');
   }
 
@@ -38,7 +40,7 @@ export class SMTPMotionSensor extends MotionSensor<SMTPSensorStorageValues> {
         type: 'string',
         key: 'offText',
         title: 'Motion Off Text',
-        description: 'Text pattern that clears motion state.',
+        description: "Text pattern that ends motion. Without such an email, motion ends after the camera's motion timeout.",
         placeholder: 'motion cleared',
         store: true,
         required: false,
@@ -56,5 +58,20 @@ export class SMTPMotionSensor extends MotionSensor<SMTPSensorStorageValues> {
 
   get offText(): string | undefined {
     return this.storage.values.offText;
+  }
+
+  public startMotion(): void {
+    this.stopTimer();
+    this.reportDetections(true);
+    this.endTimer = setTimeout(() => this.endMotion(), this.cameraDevice.detectionSettings.motion.timeout * 1000);
+  }
+
+  public endMotion(): void {
+    this.stopTimer();
+    this.reportDetections(false);
+  }
+
+  public stopTimer(): void {
+    clearTimeout(this.endTimer);
   }
 }
