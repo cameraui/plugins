@@ -20,8 +20,8 @@
     "update": "updates -M npm,pypi,go,cargo,docker -u"
   },
   "dependencies": {
-    "mailparser": "^3.15.7",
-    "smtp-server": "^3.23.0"
+    "mailparser": "^3.15.9",
+    "smtp-server": "^3.23.1"
   },
   "devDependencies": {
     "@camera.ui/cli": "^0.2.13",
