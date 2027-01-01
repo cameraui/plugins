@@ -23,7 +23,7 @@
   "dependencies": {
     "@homebridge/hap-nodejs": "file:../externals/hap",
     "chacha": "^2.1.0",
-    "pick-port": "^2.2.1",
+    "pick-port": "^2.3.0",
     "save": "^2.9.0",
     "werift": "^0.29.4"
   },
